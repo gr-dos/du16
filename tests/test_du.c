@@ -347,6 +347,34 @@ static void make_deep(void)
     deep[18].path = NULL;
 }
 
+/* the deepest tree du walks: 61 one-letter directories from the root.
+ * The 60th is the last whose search path fits; it holds a file, a file
+ * whose name does not fit, and the 61st, which holds another file. */
+static struct entry chain[70];
+static char chain_paths[70][140];
+
+static void make_chain(void)
+{
+    int i;
+    char p[140] = "C:";
+
+    for (i = 0; i < 61; i++) {
+        strcat(p, "\\A");
+        strcpy(chain_paths[i], p);
+        chain[i].path = chain_paths[i];
+        chain[i].attrib = D;
+        chain[i].size = 0;
+    }
+    strcat(strcpy(chain_paths[61], chain_paths[59]), "\\F");
+    strcat(strcpy(chain_paths[62], chain_paths[59]), "\\LONGNAME.TXT");
+    strcat(strcpy(chain_paths[63], chain_paths[60]), "\\G");
+    for (i = 61; i < 64; i++) {
+        chain[i].path = chain_paths[i];
+        chain[i].size = 1;
+    }
+    chain[64].path = NULL;
+}
+
 static const struct entry emptydisk[] = {
     { NULL, 0, 0 }
 };
@@ -588,6 +616,38 @@ int main(void)
        "\\DDDDDDDD\\DDDDDDDD\\DDDDDDDD", NULL);
     CHECK(rc == RC_FAIL && out_is(""));
     CHECK(err_has(": path too long\n"));
+
+    /* the deepest tree: every level that fits is walked and counted,
+     * one line each, and the two that do not fit are reported */
+    make_chain();
+    reset(chain);
+    du("-a", "C:\\", NULL);
+    CHECK(rc == RC_FAIL);
+    {
+        char want[16384], *p = want;
+        int i;
+
+        p += sprintf(p, "        0  %s\n", chain_paths[60]);
+        p += sprintf(p, "        2  %s\n", chain_paths[61]);
+        for (i = 59; i >= 0; i--)
+            p += sprintf(p, "        2  %s\n", chain_paths[i]);
+        sprintf(p, "        2  C:\\\n");
+        CHECK(out_is(want));
+        sprintf(want, "du: %s: path too long\ndu: %s: path too long\n",
+                chain_paths[60], chain_paths[62]);
+        CHECK(strcmp(errbuf, want) == 0);
+    }
+    /* a search that fails part way, at the bottom */
+    broken_dir = chain_paths[59];
+    du("-s", "C:\\", NULL);
+    CHECK(rc == RC_FAIL && out_is("        0  C:\\\n"));
+    {
+        char want[200];
+
+        sprintf(want, "du: %s: disk error\n", chain_paths[59]);
+        CHECK(strcmp(errbuf, want) == 0);
+    }
+    broken_dir = NULL;
 
     /* write errors */
     {

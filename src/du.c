@@ -25,10 +25,20 @@ struct walk {
     int rc;
 };
 
-/* The path being walked, absolute, and a search record for each level:
- * static, so the depth of a walk costs little stack. */
+/* A directory being walked: one for each level. */
+struct level {
+    struct tot t;           /* its files, and its directories' so far */
+    unsigned len;           /* the length of its path */
+    unsigned sub;           /* and of its path with a "\" */
+};
+
+/* The path being walked, absolute, and a search record and the state
+ * of each level: static, and the walk is a loop, not a recursion, so
+ * the stack du needs does not depend on the depth of the tree
+ * (docs/STACK.md). */
 static char path[DU_PATHMAX];
 static du_find finds[DU_MAXDEPTH];
+static struct level levels[DU_MAXDEPTH];
 
 static void add(struct tot *t, const struct tot *u)
 {
@@ -129,58 +139,105 @@ static int dots(const char *name)
         (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'));
 }
 
+/* A diagnostic for a search of path that ended with the DOS error e. */
+static void fail_dos(struct walk *w, unsigned e)
+{
+    char buf[24];
+
+    fail(w, dos_error(e, buf));
+}
+
+/* A diagnostic for the entry name of the directory path[0..sub), which
+ * the walk leaves out. */
+static void fail_name(struct walk *w, unsigned sub, const char *name)
+{
+    path[sub] = '\0';
+    fputs("du: ", w->err);
+    put_name(w, w->err);
+    put(w->err, name, ": path too long\n", NULL);
+    w->rc = RC_FAIL;
+}
+
+/* Starts on the directory path[0..len) as level depth of the walk.
+ * depth is less than DU_MAXDEPTH.  Returns what the search for its
+ * first entry did: 0, or a DOS error code (no more files, if the path
+ * is too long to search, which has been reported). */
+static unsigned enter(struct walk *w, unsigned len, unsigned depth)
+{
+    struct level *l = &levels[depth];
+    unsigned sub = len;
+
+    l->t.alloc = l->t.bytes = 0;
+    l->len = len;
+    if (path[len - 1] != '\\')
+        path[sub++] = '\\';
+    /* room for "*.*" and the terminator */
+    if (sub + 4 > DU_PATHMAX) {
+        path[len] = '\0';
+        fail(w, "path too long");
+        return DOSERR_NO_MORE_FILES;
+    }
+    l->sub = sub;
+    strcpy(path + sub, "*.*");
+    return w->ops->findfirst(path, DU_ATTRS, &finds[depth]);
+}
+
 /*
- * Adds to t the files of the directory path[0..len), and of the
+ * Sets t to the files of the directory path[0..len), and of the
  * directories below it, writing a line for each directory (and, with
  * -a, each file) after its contents, as Unix du does.  path is as it was
  * on return.
  */
-static void walk(struct walk *w, unsigned len, unsigned depth, struct tot *t)
+static void walk(struct walk *w, unsigned len, struct tot *t)
 {
-    du_find *f = &finds[depth];
+    struct level *l;
+    du_find *f;
     struct tot u;
-    unsigned sub = len, n, e;
-    char buf[24];
+    unsigned depth = 0, n, e;
 
-    if (path[len - 1] != '\\')
-        path[sub++] = '\\';
-    /* room for "*.*" and the terminator */
-    if (depth >= DU_MAXDEPTH || sub + 4 > DU_PATHMAX) {
-        path[len] = '\0';
-        fail(w, "path too long");
-        return;
-    }
-    strcpy(path + sub, "*.*");
-    e = w->ops->findfirst(path, DU_ATTRS, f);
-    for (; e == 0; e = w->ops->findnext(f)) {
-        if ((f->attrib & _A_VOLID) || dots(f->name))
-            continue;
-        n = (unsigned)strlen(f->name);
-        if (sub + n + 1 > DU_PATHMAX) {
-            path[sub] = '\0';
-            fputs("du: ", w->err);
-            put_name(w, w->err);
-            put(w->err, f->name, ": path too long\n", NULL);
-            w->rc = RC_FAIL;
-            continue;
-        }
-        memcpy(path + sub, f->name, n + 1);
-        u.alloc = u.bytes = 0;
-        if (f->attrib & _A_SUBDIR) {
-            walk(w, sub + n, depth + 1, &u);
+    e = enter(w, len, 0);
+    for (;;) {
+        l = &levels[depth];
+        f = &finds[depth];
+        if (e != 0) {
+            /* the end of this directory */
+            path[l->len] = '\0';
+            /* an empty root has no "." entry, so its search finds
+             * nothing */
+            if (e != DOSERR_NO_MORE_FILES && e != DOSERR_FILE_NOT_FOUND)
+                fail_dos(w, e);
+            if (depth == 0)
+                break;
             if (!w->o->summary)
-                line(w, &u);
-        } else {
-            file(w, f, &u);
-            if (w->o->all)
-                line(w, &u);
+                line(w, &l->t);
+            add(&levels[depth - 1].t, &l->t);
+            depth--;
+            e = w->ops->findnext(&finds[depth]);
+            continue;
         }
-        add(t, &u);
+        if (!(f->attrib & _A_VOLID) && !dots(f->name)) {
+            n = (unsigned)strlen(f->name);
+            /* the path limit keeps a walk above the last level: a
+             * directory at level d has a path of 2 + 2d characters or
+             * more */
+            if (l->sub + n + 1 > DU_PATHMAX ||
+                ((f->attrib & _A_SUBDIR) && depth + 1 >= DU_MAXDEPTH)) {
+                fail_name(w, l->sub, f->name);
+            } else if (f->attrib & _A_SUBDIR) {
+                memcpy(path + l->sub, f->name, n + 1);
+                e = enter(w, l->sub + n, ++depth);
+                continue;
+            } else {
+                memcpy(path + l->sub, f->name, n + 1);
+                file(w, f, &u);
+                if (w->o->all)
+                    line(w, &u);
+                add(&l->t, &u);
+            }
+        }
+        e = w->ops->findnext(f);
     }
-    path[len] = '\0';
-    /* an empty root has no "." entry, so its search finds nothing */
-    if (e != DOSERR_NO_MORE_FILES && e != DOSERR_FILE_NOT_FOUND)
-        fail(w, dos_error(e, buf));
+    *t = levels[0].t;
 }
 
 /* Reports one operand.  Returns 0 if it was found (the walk may still
@@ -237,7 +294,7 @@ static int operand(struct walk *w, unsigned long *clusters, struct tot *t)
             return 0;
         }
     }
-    walk(w, w->base, 0, t);
+    walk(w, w->base, t);
     line(w, t);
     return 0;
 }
