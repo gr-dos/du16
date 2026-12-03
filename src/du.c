@@ -28,6 +28,8 @@ struct walk {
     unsigned base;          /* length of the operand's absolute path */
     unsigned long cluster;  /* bytes per cluster on its drive */
     struct seen *seen;
+    int alone;              /* there is one operand on the command line */
+    struct tot sum;         /* and this is the total of what it gave */
     int rc;
 };
 
@@ -259,7 +261,13 @@ static void walk(struct walk *w, unsigned len, struct tot *t)
 /* Keeps the operand just read, whose path is in path and whose total is
  * t, for the grand total, if there is to be one.  group is the number
  * of the command-line operand it comes from.  Returns 0, or -1 if
- * there is no memory for it, which has been reported. */
+ * there is no memory for it, which has been reported.
+ *
+ * Nothing is kept when the command line has one operand: all there is
+ * to total is that operand, or the matches of that pattern, which are
+ * different entries of one directory and cannot be inside each other.
+ * Their totals are added up as they come, so a pattern with thousands
+ * of matches takes no memory and no time in sorting or comparing. */
 static int note(struct walk *w, unsigned group, const struct tot *t)
 {
     struct seen *s, **p;
@@ -267,6 +275,10 @@ static int note(struct walk *w, unsigned group, const struct tot *t)
 
     if (!w->o->total)
         return 0;
+    if (w->alone) {
+        add(&w->sum, t);
+        return 0;
+    }
     len = (unsigned)strlen(path);
     s = (struct seen *)malloc(sizeof *s + len);
     if (s == NULL) {
@@ -456,7 +468,8 @@ static void grand_total(struct walk *w)
     struct seen *s, *around;
     char size[24];
 
-    t.alloc = t.bytes = 0;
+    /* a lone operand's total, and then the list is empty; or nothing */
+    t = w->sum;
     for (s = w->seen; s != NULL; s = s->next) {
         larger(&s->t, &s->in);
         for (around = s->next; around != NULL; around = around->next)
@@ -494,6 +507,8 @@ int du_run(const struct options *o, int argc, char **argv,
         argv = here;
         argc = 2;
     }
+    w.alone = operands <= 1;
+    w.sum.alloc = w.sum.bytes = 0;
 
     for (i = 1; i < argc; i++) {
         if (argv[i] == NULL)

@@ -295,6 +295,16 @@ static const struct du_ops ops = {
 static char outbuf[16384], errbuf[4096];
 static int rc;
 
+/* du.c is compiled with this for its malloc (see the Makefile): the
+ * number of blocks the last run of du asked for is in mallocs */
+static int mallocs;
+
+void *counted_malloc(size_t size)
+{
+    mallocs++;
+    return realloc(NULL, size);
+}
+
 static void slurp(FILE *fp, char *buf, size_t size)
 {
     size_t n;
@@ -325,6 +335,7 @@ static void du(const char *a, ...)
     va_end(ap);
     nsearches = 0;
     cluster_calls = 0;
+    mallocs = 0;
     if (parse_options(n, args, &o, err) != OPT_RUN)
         rc = -1;
     else
@@ -481,6 +492,35 @@ static void make_chain(void)
         chain[i].size = 1;
     }
     chain[64].path = NULL;
+}
+
+/* a directory with many files: C:\BIG\F000.DAT of 1 byte, F001.DAT of
+ * 2, and so on */
+#define BIG 300
+static struct entry big[BIG + 2];
+static char big_paths[BIG][20];
+
+static void make_big(void)
+{
+    int i;
+
+    big[0].path = "C:\\BIG";
+    big[0].attrib = D;
+    for (i = 0; i < BIG; i++) {
+        sprintf(big_paths[i], "C:\\BIG\\F%03d.DAT", i);
+        big[i + 1].path = big_paths[i];
+        big[i + 1].size = (unsigned long)i + 1;
+    }
+}
+
+static int out_ends(const char *want)
+{
+    size_t n = strlen(outbuf), m = strlen(want);
+
+    if (n >= m && strcmp(outbuf + n - m, want) == 0)
+        return 1;
+    printf("--- want at the end\n%s--- got\n%s---\n", want, outbuf);
+    return 0;
 }
 
 static const struct entry emptydisk[] = {
@@ -1057,6 +1097,49 @@ int main(void)
     CHECK(strstr(outbuf, "        0  GAMES\n        2  DOCS.DIR\n") != NULL);
     CHECK(strcmp(errbuf, "du: GAMES: access denied\n") == 0);
     deny_dir = NULL;
+
+    /* one pattern with many matches: they cannot overlap, so the total
+     * is added up as they come and nothing is kept for any of them */
+    make_big();
+    reset(big);
+    du("-sc", "C:\\BIG\\*.*", NULL);
+    CHECK(rc == RC_OK && errbuf[0] == '\0');
+    CHECK(mallocs == 0);
+    CHECK(strstr(outbuf, "        2  C:\\BIG\\F000.DAT\n") == outbuf);
+    CHECK(out_ends("        2  C:\\BIG\\F299.DAT\n"
+                   "      600  total\n"));
+    du("-sbc", "C:\\BIG\\*.*", NULL);
+    CHECK(rc == RC_OK && mallocs == 0);
+    CHECK(out_ends("      300  C:\\BIG\\F299.DAT\n"
+                   "    45150  total\n"));
+    /* the search fails after 200 of them (and "." and ".."): the total
+     * is of those 200 */
+    broken_dir = "C:\\BIG";
+    broken_after = 202;
+    du("-sc", "C:\\BIG\\*.*", NULL);
+    CHECK(rc == RC_FAIL && mallocs == 0);
+    CHECK(strcmp(errbuf, "du: C:\\BIG\\*.*: disk error\n") == 0);
+    CHECK(out_ends("        2  C:\\BIG\\F199.DAT\n"
+                   "      400  total\n"));
+    du("-sbc", "C:\\BIG\\*.*", NULL);
+    CHECK(rc == RC_FAIL && mallocs == 0);
+    CHECK(out_ends("      200  C:\\BIG\\F199.DAT\n"
+                   "    20100  total\n"));
+    broken_dir = NULL;
+    /* one operand without a pattern keeps nothing either */
+    du("-sc", "C:\\BIG", NULL);
+    CHECK(rc == RC_OK && mallocs == 0);
+    CHECK(out_is("      600  C:\\BIG\n"
+                 "      600  total\n"));
+    /* with another operand the matches are kept, one block each, and
+     * counted once though C:\BIG holds them all */
+    du("-sc", "C:\\BIG\\*.*", "C:\\BIG", NULL);
+    CHECK(rc == RC_OK && mallocs == BIG + 1);
+    CHECK(out_ends("      600  C:\\BIG\n"
+                   "      600  total\n"));
+    du("-sbc", "C:\\BIG", "C:\\BIG\\F1*.*", NULL);
+    CHECK(rc == RC_OK && mallocs == 101);
+    CHECK(out_ends("    45150  total\n"));
 
     /* matches at the end of the path limit: the one that fits is
      * reported, the directory that cannot be searched and the name
