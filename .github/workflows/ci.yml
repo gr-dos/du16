@@ -23,6 +23,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y dosbox-x qemu-system-x86 mtools dosfstools
 
+      # The host unit tests with AddressSanitizer and
+      # UndefinedBehaviorSanitizer, before anything is built for DOS.
+      - name: Test with ASan and UBSan
+        run: make test-sanitize
+
       - name: Build
         run: make
 
