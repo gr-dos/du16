@@ -1,5 +1,6 @@
 /* Host-side tests for format.c: cluster rounding and number formats. */
 
+#include <stdlib.h>
 #include <string.h>
 #include "format.h"
 #include "options.h"
@@ -23,6 +24,31 @@ static const char *size(dusize_t bytes, int unit)
 {
     fmt_size(buf, bytes, unit);
     return buf;
+}
+
+/* The result of f in a heap block of exactly size bytes, the size
+ * format.h says a caller needs: under AddressSanitizer (make
+ * test-sanitize) one byte more is an error. */
+static char exact_buf[64];
+
+static const char *exact_u64(dusize_t v)
+{
+    char *p = (char *)malloc(21);
+
+    fmt_u64(p, v);
+    strcpy(exact_buf, p);
+    free(p);
+    return exact_buf;
+}
+
+static const char *exact_size(dusize_t bytes, int unit)
+{
+    char *p = (char *)malloc(24);
+
+    fmt_size(p, bytes, unit);
+    strcpy(exact_buf, p);
+    free(p);
+    return exact_buf;
 }
 
 #define KIB(n)  ((dusize_t)(n) * 1024)
@@ -106,6 +132,25 @@ int main(void)
                  "18446744073709551615") == 0);
     CHECK(strcmp(size(18446744073709551615ULL, UNIT_HUMAN),
                  "16777216.0TiB") == 0);
+
+    /* the longest results fit the buffers format.h asks for */
+    CHECK(strcmp(exact_u64(18446744073709551615ULL),
+                 "18446744073709551615") == 0);
+    CHECK(strlen(exact_u64(18446744073709551615ULL)) == 20);
+    CHECK(strcmp(exact_size(18446744073709551615ULL, UNIT_BYTES),
+                 "18446744073709551615") == 0);
+    CHECK(strcmp(exact_size(18446744073709551615ULL, UNIT_KIB),
+                 "18014398509481984") == 0);
+    CHECK(strcmp(exact_size(18446744073709551615ULL, UNIT_HUMAN),
+                 "16777216.0TiB") == 0);
+    CHECK(strcmp(exact_size(0, UNIT_HUMAN), "       0B") == 0);
+    /* the largest value below each unit's step, where a digit is added */
+    CHECK(strcmp(exact_size(KIB(1024) - 1, UNIT_HUMAN), "   1.0MiB") == 0);
+    CHECK(strcmp(exact_size(TIB(1024) - 1, UNIT_HUMAN), "1024.0TiB") == 0);
+    /* cluster rounding at the top of the 32-bit range */
+    CHECK(du_alloc(4294967295UL, 4294967295UL) == 4294967295ULL);
+    CHECK(du_alloc(4294967295UL, 2147483648UL) == 4294967296ULL);
+    CHECK(du_alloc(1, 4294967295UL) == 4294967295ULL);
 
     return UNIT_DONE();
 }
