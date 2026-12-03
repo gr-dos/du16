@@ -24,6 +24,10 @@
 # src/dosfs.c, which du's own steps cannot reach because DOSBox-X never
 # raises a critical error for its drives.
 #
+# Wildcard operands are matched by DOSBox-X's own FAT driver here, and
+# by MS-DOS's in tests/grdos.sh; both give DOS's matches for the
+# fixture's /WILD (tests/fixtures.sh).
+#
 # DUSTACK.EXE (tests/stack.c) is du measuring its own stack, on F:, a
 # hard disk image holding the deepest tree du walks (docs/STACK.md).
 #
@@ -74,6 +78,7 @@ mkfloppy fd360.img 360
 CS=$(cluster fd360.img)
 begin fd360.img A
 fill_tree
+fill_wild
 
 mkfloppy fd1440.img 1440
 CS=$(cluster fd1440.img)
@@ -84,6 +89,7 @@ mkhdd hd2k.img 65 4
 CS=$(cluster hd2k.img)
 begin hd2k.img D
 fill_tree
+fill_wild
 fill_deep
 
 mkhdd hd16k.img 163 32
@@ -225,6 +231,47 @@ dustack -sc F:\ F:\A Q:\ F:\NOSUCH >o48.txt
 call rc 48
 du -a F:\ >o49.txt
 call rc 49
+rem --- wildcard operands: every name, a walk between matches, ? and *
+du -s A:\WILD\*.* >o50.txt
+call rc 50
+du A:\WILD\G*.* a:\wild\*.exe >o51.txt
+call rc 51
+du -a A:\WILD\FILE?.TXT A:\WILD\*.DIR >o52.txt
+call rc 52
+du -s A:\WILD\* >o53.txt
+call rc 53
+du -s A:\WILD\*. >o54.txt
+call rc 54
+rem --- relative to the current directory, here and on another drive
+a:
+cd \WILD
+c:\du -s *.EXE GAMES\*.* ..\TREE\*.TXT >c:\o55.txt
+call c:\rc 55
+c:\du -sc *.* GAMES A:\WILD\GAMES\DEEP *.EXE >c:\o56.txt
+call c:\rc 56
+c:
+du -sh A:*.TXT a:games\*.* >o57.txt
+call rc 57
+a:
+cd \
+c:
+rem --- no match, an empty directory, a missing one
+du -s A:\WILD\*.ZZZ A:\WILD\PROG.EXE >o58.txt
+call rc 58
+du A:\EMPTY\*.* A:\NOSUCH\*.* Q:\*.* >o59.txt
+call rc 59
+rem --- grand totals, bytes, a root, a host directory
+du -sc D:\WILD\*.EXE D:\WILD D:\WILD\*.TXT >o60.txt
+call rc 60
+du -bc D:\WILD\*.EXE >o61.txt
+call rc 61
+du -s B:\*.* >o62.txt
+call rc 62
+du -b C:\T\*.* >o63.txt
+call rc 63
+rem --- stack use with matches walked to the bottom
+dustack -sc F:\*.* F:\A\*.* >o64.txt
+call rc 64
 EOS
 
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 300 \
@@ -457,6 +504,108 @@ rc 49 1
 expect 49 <<EOF
 $(chain_lines)
 EOF
+
+# wildcard operands: every entry of the directory is a match of *.*, in
+# directory order, hidden and system ones too, each with its own line
+W='A:\WILD'
+rc 50 0
+expect 50 <<EOF
+$(rows fd360.img "$W" "$W\\" FILE1.TXT FILE2.TXT FILE10.TXT FILE.TXT README \
+    PROG.EXE HID.EXE SYS.EXE GAMES DOCS.DIR NOEXT EMPTYDIR)
+EOF
+# a matched directory is walked while the search for matches goes on;
+# the names keep the operand's spelling
+rc 51 0
+expect 51 <<EOF
+$(row fd360.img "$W\\GAMES\\DEEP")
+$(row fd360.img "$W\\GAMES")
+$(rows fd360.img "$W" 'a:\wild\' PROG.EXE HID.EXE SYS.EXE)
+EOF
+# DOS's matching: ? matches the end of a shorter name (FILE.TXT), not
+# two characters (FILE10.TXT); a directory can have an extension
+rc 52 0
+expect 52 <<EOF
+$(rows fd360.img "$W" "$W\\" FILE1.TXT FILE2.TXT FILE.TXT 'DOCS.DIR\A.DOC' DOCS.DIR)
+EOF
+# and * alone, like *., is every name without an extension
+for n in 53 54; do
+    rc $n 0
+    expect $n <<EOF
+$(rows fd360.img "$W" "$W\\" README GAMES NOEXT EMPTYDIR)
+EOF
+done
+# relative patterns: the current directory, one below it, one beside it
+rc 55 0
+expect 55 <<EOF
+$(rows fd360.img "$W" '' PROG.EXE HID.EXE SYS.EXE)
+$(rows fd360.img "$W\\GAMES" 'GAMES\' G1.DAT DEEP)
+$(row fd360.img 'A:\TREE\A.TXT' '..\TREE\A.TXT')
+EOF
+# overlapping patterns and operands: each shown, counted once
+rc 56 0
+expect 56 <<EOF
+$(rows fd360.img "$W" '' FILE1.TXT FILE2.TXT FILE10.TXT FILE.TXT README \
+    PROG.EXE HID.EXE SYS.EXE GAMES DOCS.DIR NOEXT EMPTYDIR)
+$(row fd360.img "$W\\GAMES" GAMES)
+$(row fd360.img "$W\\GAMES\\DEEP")
+$(rows fd360.img "$W" '' PROG.EXE HID.EXE SYS.EXE)
+$(printf '%9s  total' "$(value fd360.img dirs "$W")")
+EOF
+# another drive's current directory; 1 KiB clusters are whole KiB
+rc 57 0
+out 57 | awk '{ sub(/\.0KiB$/, "", $1); print $1, $2 }' > got.txt
+{
+    rows fd360.img "$W" 'A:' FILE1.TXT FILE2.TXT FILE10.TXT FILE.TXT
+    rows fd360.img "$W\\GAMES" 'a:games\' G1.DAT DEEP
+} | awk '{ print $1, $2 }' > want.txt
+compare 57 "output differs"
+# no match: an error, and the other operands are reported
+rc 58 1
+expect 58 <<EOF
+$(row fd360.img "$W\\PROG.EXE")
+EOF
+rc 59 1
+expect 59 < /dev/null
+# grand totals: the matches inside D:\WILD add nothing to it
+W='D:\WILD'
+rc 60 0
+expect 60 <<EOF
+$(rows hd2k.img "$W" "$W\\" PROG.EXE HID.EXE SYS.EXE)
+$(row hd2k.img "$W")
+$(rows hd2k.img "$W" "$W\\" FILE1.TXT FILE2.TXT FILE10.TXT FILE.TXT)
+$(printf '%9s  total' "$(value hd2k.img dirs "$W")")
+EOF
+rc 61 0
+expect 61 <<'EOF'
+     2048  D:\WILD\PROG.EXE
+        1  D:\WILD\HID.EXE
+     4097  D:\WILD\SYS.EXE
+     6146  total
+EOF
+# a root: everything in it, and not the volume label
+rc 62 0
+expect 62 <<EOF
+$(rows fd1440.img 'B:' 'B:\' ZERO.DAT ONE.DAT EXACT.DAT OVER.DAT TWICE.DAT \
+    UNDER.DAT HIDDEN.DAT SYSTEM.DAT HSR.DAT EMPTY TREE HIDDIR SYSDIR LFN)
+EOF
+# a host directory, in the host's order
+rc 63 0
+out 63 | sort > got.txt
+sort > want.txt <<'EOF'
+     1234  C:\T\ONE.DAT
+     5678  C:\T\SUB
+EOF
+compare 63 "output differs"
+# the stack, with a match walked to the bottom of the deepest tree
+rc 64 1
+stack 64
+cat > want.txt <<'EOF'
+        2  F:\A
+        2  F:\TOP.TXT
+        2  F:\A\A
+        4  total
+EOF
+compare 64 "output differs"
 stack_report
 
 # du only reads: the images are as they were made

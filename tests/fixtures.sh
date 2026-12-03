@@ -159,6 +159,30 @@ fill_tree() {
     file "/LFN/Long File Name.txt" 4000
 }
 
+# fill_wild: /WILD, for wildcard operands: names with and without an
+# extension, one a character longer than another, hidden and system
+# files, and directories of each kind.  DOS finds them in this order.
+fill_wild() {
+    dir /WILD
+    file /WILD/FILE1.TXT 100
+    file /WILD/FILE2.TXT 3000
+    file /WILD/FILE10.TXT 1
+    file /WILD/FILE.TXT 1
+    file /WILD/README 5000
+    file /WILD/PROG.EXE 2048
+    file /WILD/HID.EXE 1 +h
+    file /WILD/SYS.EXE 4097 "+s +r"
+    dir /WILD/GAMES
+    file /WILD/GAMES/G1.DAT 10000
+    dir /WILD/GAMES/DEEP
+    file /WILD/GAMES/DEEP/D.BIN 2049
+    dir /WILD/DOCS.DIR
+    file /WILD/DOCS.DIR/A.DOC 1
+    dir /WILD/NOEXT +h
+    file /WILD/NOEXT/N.TXT 1
+    dir /WILD/EMPTYDIR
+}
+
 # fill_deep: below /DEEP, a chain of directories deeper than DOS allows (its
 # paths are limited to 64 characters) and than du's 128-byte path: a
 # file at level 2 is reachable, the ones further down are not.

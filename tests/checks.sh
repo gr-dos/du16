@@ -111,6 +111,22 @@ value() {
     expected "$1" "$2" | P=$3 awk '$2 == ENVIRON["P"] { print $1 }'
 }
 
+# row IMAGE PATH [NAME]: the line du prints for the file or directory
+# PATH, shown as NAME (PATH if not given)
+row() {
+    printf '%9s  %s\n' "$(value "$1" all "$2")" "${3:-$2}"
+}
+
+# rows IMAGE DIRECTORY PREFIX NAME...: row for each NAME in DIRECTORY,
+# shown as PREFIX and the name
+rows() {
+    rows_img=$1 rows_dir=$2 rows_pre=$3
+    shift 3
+    for rows_n; do
+        row "$rows_img" "$rows_dir\\$rows_n" "$rows_pre$rows_n"
+    done
+}
+
 # rc_bat DRIVE: rc.bat, which records the errorlevel of step %1 in
 # DRIVE:\R%1.TXT.  It uses goto rather than "if errorlevel N echo ...
 # >file" because the DOSBox-X shell opens the redirection even when the
