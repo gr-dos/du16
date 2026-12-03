@@ -9,12 +9,15 @@ struct tot {
     dusize_t bytes;         /* logical: the files' lengths */
 };
 
-/* An operand, for the grand total. */
+/* An operand that was read, for the grand total: a list, longest path
+ * first. */
 struct seen {
-    char *path;             /* absolute; NULL if it could not be read */
-    unsigned len;           /* of path; 0 once it is in the grand total */
+    struct seen *next;
+    unsigned group;         /* the command-line operand it comes from */
+    unsigned len;           /* of path */
     struct tot t;           /* what its walk counted */
     struct tot in;          /* what the operands inside it come to */
+    char path[1];           /* absolute; allocated to its length */
 };
 
 struct walk {
@@ -24,6 +27,7 @@ struct walk {
     const char *arg;        /* the operand as given, for display */
     unsigned base;          /* length of the operand's absolute path */
     unsigned long cluster;  /* bytes per cluster on its drive */
+    struct seen *seen;
     int rc;
 };
 
@@ -58,16 +62,18 @@ static int lower(int c)
     return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
 }
 
-int du_within(const char *a, const char *b)
+int du_within(const char *a, unsigned alen, const char *b, unsigned blen)
 {
-    size_t i, n = strlen(b);
-
-    if (n == 0)
+    if (blen == 0 || alen < blen)
         return 0;
-    for (i = 0; i < n; i++)
-        if (lower((unsigned char)a[i]) != lower((unsigned char)b[i]))
+    /* b ends where a does, or where a name of a's does, or b is a root */
+    if (a[blen] != '\0' && a[blen] != '\\' && b[blen - 1] != '\\')
+        return 0;
+    /* from the end: two names in one directory differ there */
+    while (blen-- > 0)
+        if (lower((unsigned char)a[blen]) != lower((unsigned char)b[blen]))
             return 0;
-    return a[n] == '\0' || a[n] == '\\' || b[n - 1] == '\\';
+    return 1;
 }
 
 /* Writes the display name of path: the operand as given, then the part
@@ -310,6 +316,34 @@ static void larger(struct tot *t, const struct tot *u)
         t->bytes = u->bytes;
 }
 
+/* Keeps the operand just read, whose path is in path and whose total is
+ * t, for the grand total, if there is to be one.  Returns 0, or -1 if
+ * there is no memory for it, which has been reported. */
+static int note(struct walk *w, unsigned group, const struct tot *t)
+{
+    struct seen *s, **p;
+    unsigned len;
+
+    if (!w->o->total)
+        return 0;
+    len = (unsigned)strlen(path);
+    s = (struct seen *)malloc(sizeof *s + len);
+    if (s == NULL) {
+        fputs("du: out of memory\n", w->err);
+        return -1;
+    }
+    s->group = group;
+    s->len = len;
+    s->t = *t;
+    s->in.alloc = s->in.bytes = 0;
+    memcpy(s->path, path, len + 1);
+    for (p = &w->seen; *p != NULL && (*p)->len > len; p = &(*p)->next)
+        ;
+    s->next = *p;
+    *p = s;
+    return 0;
+}
+
 /*
  * The grand total: the space in the union of the operands, each file
  * counted once.  An operand inside another one (or the same as it)
@@ -322,32 +356,26 @@ static void larger(struct tot *t, const struct tot *u)
  * the same way: all of it is on the disk, and nothing is counted
  * twice.  For a complete walk that is its own count.
  *
- * Operands are taken longest path first, so those inside an operand
- * are done before it, and each is added to the nearest operand around
- * it: the one with the longest path, or to the total if there is none.
+ * The list has the longest paths first, so the operands inside an
+ * operand are done before it, and each is added to the nearest operand
+ * around it: the first one after it in the list that it is inside, or
+ * to the total if there is none.  Two operands of one group are never
+ * compared: they are different entries of one directory.
  */
-static void grand_total(struct walk *w, struct seen *s, int n)
+static void grand_total(struct walk *w)
 {
     struct tot t;
-    int i, j, k;
+    struct seen *s, *around;
     char size[24];
 
     t.alloc = t.bytes = 0;
-    for (;;) {
-        i = -1;
-        for (j = 0; j < n; j++)
-            if (s[j].len != 0 && (i < 0 || s[j].len > s[i].len))
-                i = j;
-        if (i < 0)
-            break;
-        larger(&s[i].t, &s[i].in);
-        s[i].len = 0;
-        k = -1;
-        for (j = 0; j < n; j++)
-            if (s[j].len != 0 && (k < 0 || s[j].len > s[k].len) &&
-                du_within(s[i].path, s[j].path))
-                k = j;
-        add(k < 0 ? &t : &s[k].in, &s[i].t);
+    for (s = w->seen; s != NULL; s = s->next) {
+        larger(&s->t, &s->in);
+        for (around = s->next; around != NULL; around = around->next)
+            if (around->group != s->group &&
+                du_within(s->path, s->len, around->path, around->len))
+                break;
+        add(around == NULL ? &t : &around->in, &s->t);
     }
     fmt_size(size, w->o->apparent ? t.bytes : t.alloc, w->o->unit);
     put(w->out, size, "  total\n", NULL);
@@ -360,13 +388,14 @@ int du_run(const struct options *o, int argc, char **argv,
     static char *here[2] = { NULL, dot };
     unsigned long clusters[26];
     struct walk w;
-    struct seen *s = NULL;
-    int i, n = 0, operands = 0;
+    struct tot t;
+    int i, operands = 0;
 
     w.o = o;
     w.ops = ops;
     w.out = out;
     w.err = err;
+    w.seen = NULL;
     w.rc = RC_OK;
     memset(clusters, 0, sizeof clusters);
 
@@ -376,41 +405,17 @@ int du_run(const struct options *o, int argc, char **argv,
     if (operands == 0) {
         argv = here;
         argc = 2;
-        operands = 1;
-    }
-    if (o->total) {
-        s = (struct seen *)malloc(sizeof *s * (unsigned)operands);
-        if (s == NULL) {
-            fputs("du: out of memory\n", err);
-            return RC_FATAL;
-        }
     }
 
     for (i = 1; i < argc; i++) {
         if (argv[i] == NULL)
             continue;
         w.arg = argv[i];
-        if (s == NULL) {
-            struct tot t;
-            operand(&w, clusters, &t);
-            continue;
-        }
-        s[n].path = NULL;
-        s[n].len = 0;
-        s[n].in.alloc = s[n].in.bytes = 0;
-        if (operand(&w, clusters, &s[n].t) == 0) {
-            s[n].path = (char *)malloc(strlen(path) + 1);
-            if (s[n].path == NULL) {
-                fputs("du: out of memory\n", err);
-                return RC_FATAL;
-            }
-            strcpy(s[n].path, path);
-            s[n].len = (unsigned)strlen(path);
-        }
-        n++;
+        if (operand(&w, clusters, &t) == 0 && note(&w, (unsigned)i, &t) != 0)
+            return RC_FATAL;
     }
-    if (s != NULL)
-        grand_total(&w, s, n);
+    if (o->total)
+        grand_total(&w);
 
     if (fflush(out) != 0 || ferror(out)) {
         fputs("du: write error\n", err);

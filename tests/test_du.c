@@ -313,7 +313,7 @@ static int within(const char *a, const char *b)
 
     strcpy(pa, a);
     strcpy(pb, b);
-    r = du_within(pa, pb);
+    r = du_within(pa, (unsigned)strlen(a), pb, (unsigned)strlen(b));
     free(pa);
     free(pb);
     return r;
@@ -570,13 +570,13 @@ int main(void)
     du("-sc", "C:\\TOP", "C:\\WORK", "C:\\TOP\\EXACT.DAT", NULL);
     CHECK(strstr(outbuf, "       26  total\n") != NULL);
     /* C:\TOPX is not inside C:\TOP */
-    CHECK(du_within("C:\\TOP\\X", "C:\\TOP"));
-    CHECK(du_within("C:\\TOP", "c:\\top"));
-    CHECK(du_within("C:\\TOP", "C:\\"));
-    CHECK(!du_within("C:\\TOPX", "C:\\TOP"));
-    CHECK(!du_within("C:\\TOP", "C:\\TOP\\X"));
-    CHECK(!du_within("D:\\TOP", "C:\\"));
-    CHECK(!du_within("C:\\", "C:\\TOP"));
+    CHECK(within("C:\\TOP\\X", "C:\\TOP"));
+    CHECK(within("C:\\TOP", "c:\\top"));
+    CHECK(within("C:\\TOP", "C:\\"));
+    CHECK(!within("C:\\TOPX", "C:\\TOP"));
+    CHECK(!within("C:\\TOP", "C:\\TOP\\X"));
+    CHECK(!within("D:\\TOP", "C:\\"));
+    CHECK(!within("C:\\", "C:\\TOP"));
     /* the ends of the paths: a shorter than b, a prefix of it, empty */
     CHECK(within("C:\\TOP", "C:\\TOP"));
     CHECK(within("C:\\TOP\\", "C:\\TOP"));

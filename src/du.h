@@ -79,7 +79,8 @@ int du_run(const struct options *o, int argc, char **argv,
            const struct du_ops *ops, FILE *out, FILE *err);
 
 /* Nonzero if the absolute path a is b or is inside it (case-insensitive,
- * so C:\DOS is inside c:\).  Exposed for the tests. */
-int du_within(const char *a, const char *b);
+ * so C:\DOS is inside c:\); alen and blen are their lengths.  Exposed
+ * for the tests. */
+int du_within(const char *a, unsigned alen, const char *b, unsigned blen);
 
 #endif
