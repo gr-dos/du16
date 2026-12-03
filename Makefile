@@ -4,6 +4,8 @@
 #   make LIBC16_ROOT=../libc16
 #                    use a libc16 checkout built with its make
 #   make test        host unit tests, then DOS tests under DOSBox-X
+#   make test-sanitize
+#                    host unit tests under ASan and UBSan
 #   make test-grdos  DOS tests on GR-DOS itself, booted in QEMU
 #
 # du.exe is compiled and linked against libc16 only (its ABI is in
@@ -27,6 +29,20 @@ CFLAGS = -q -zq -zl -zld -x -ms -0 -os -s -bt=dos -wx -we \
 # C99 for unsigned long long, which the 64-bit totals need
 HOSTCC     ?= cc
 HOSTCFLAGS ?= -std=c99 -pedantic -Wall -Wextra -Werror -O2
+
+# The host unit tests again, with AddressSanitizer and
+# UndefinedBehaviorSanitizer (make test-sanitize), in a directory of
+# their own: nothing sanitized is ever linked into the ordinary tests,
+# and nothing of the host's goes into du.exe at all.  Any error ends
+# the test at once with a nonzero status.  Leaks are not looked for: du
+# keeps its list of operands until it exits, when DOS frees it.
+SANCC    ?= $(HOSTCC)
+SANITIZE  = -fsanitize=address,undefined
+SANFLAGS ?= -std=c99 -pedantic -Wall -Wextra -Werror -O1 -g \
+            -fno-omit-frame-pointer $(SANITIZE) -fno-sanitize-recover=all
+SANDIR    = build/sanitize
+SANENV    = ASAN_OPTIONS=detect_leaks=0:abort_on_error=0 \
+            UBSAN_OPTIONS=print_stacktrace=1
 
 SRCS = src/main.c src/du.c src/options.c src/format.c src/dosfs.c src/out.c
 HDRS = src/du.h src/options.h src/format.h src/dosfs.h src/out.h
@@ -67,11 +83,46 @@ define unit_rules
 build/$(1): $$($(1)_SRCS) tests/unit.h $$(HDRS)
 	@mkdir -p build
 	$$(HOSTCC) $$(HOSTCFLAGS) -Isrc -o $$@ $$($(1)_SRCS)
+
+$$(SANDIR)/$(1): $$($(1)_SRCS) tests/unit.h $$(HDRS)
+	@mkdir -p $$(SANDIR)
+	$$(SANCC) $$(SANFLAGS) -Isrc -o $$@ $$($(1)_SRCS)
 endef
 $(foreach t,$(UNITS),$(eval $(call unit_rules,$(t))))
 
 unit: $(UNIT)
 	@for t in $(UNIT); do echo "$$t"; ./$$t || exit 1; done
+
+# tests/sanprobe.c says whether the sanitizers work here: built like
+# the tests, it must run, and must be stopped at an overflow of each
+# kind.  Without that, passing tests would say nothing.
+$(SANDIR)/sanprobe: tests/sanprobe.c
+	@mkdir -p $(SANDIR)
+	@$(SANCC) $(SANFLAGS) -o $@ tests/sanprobe.c 2>$(SANDIR)/sanprobe.log || { \
+	  echo "test-sanitize: $(SANCC) cannot build with $(SANITIZE):" >&2; \
+	  sed 's/^/  /' $(SANDIR)/sanprobe.log >&2; \
+	  echo "test-sanitize: it needs GCC or Clang with their ASan and UBSan" >&2; \
+	  echo "  runtimes (libasan and libubsan, or compiler-rt); choose the" >&2; \
+	  echo "  compiler with SANCC=, as in: make test-sanitize SANCC=clang" >&2; \
+	  exit 2; }
+
+sanitize-probe: $(SANDIR)/sanprobe
+	@$(SANENV) $(SANDIR)/sanprobe || { \
+	  echo "test-sanitize: a program built with $(SANITIZE) does not run" >&2; \
+	  exit 2; }
+	@for k in address undefined; do \
+	  if $(SANENV) $(SANDIR)/sanprobe $$k >/dev/null 2>&1; then \
+	    echo "test-sanitize: $(SANCC) -fsanitize=$$k does not stop an error:" >&2; \
+	    echo "  the tests would pass without being checked" >&2; \
+	    exit 2; \
+	  fi; \
+	done
+
+test-sanitize: sanitize-probe $(addprefix $(SANDIR)/,$(UNITS))
+	@for t in $(addprefix $(SANDIR)/,$(UNITS)); do \
+	  echo "$$t"; $(SANENV) ./$$t || exit 1; \
+	done
+	@echo "test-sanitize: the host tests pass under ASan and UBSan"
 
 # DOS test of the critical-error handling in src/dosfs.c
 build/int24.exe: build/dos/int24.obj build/dos/dosfs.obj $(LIBC16) $(TOOLS_ENV)
@@ -115,4 +166,4 @@ clean:
 	rm -rf *.o *.obj *.err du.exe \
 	  $(filter-out build/libc16 build/libc16.zip build/tools build/grdos,$(wildcard build/*))
 
-.PHONY: unit dostest test test-grdos clean
+.PHONY: unit dostest test test-grdos test-sanitize sanitize-probe clean
