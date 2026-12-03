@@ -175,6 +175,46 @@ fill_deep() {
     done
 }
 
+# fill_chain: from the root, the deepest tree du can walk, for measuring
+# its stack (docs/STACK.md): a chain of one-letter directories, \A\A...
+# The 60th (CHAIN, as DOS names it) is the deepest that du searches:
+# with "\*.*" its path fills du's 128 bytes.  It holds a file, F, a file
+# whose name no longer fits, LONGNAME.TXT, and the 61st directory, which
+# du enters but cannot search.  Not in the manifest: no totals are
+# expected for this image.
+fill_chain() {
+    p=
+    CHAIN=$DRIVE:
+    i=0
+    while [ $i -lt 61 ]; do
+        p=$p/A
+        mmd -i "$(spec "$IMG")" "::$p"
+        i=$((i + 1))
+        [ $i -gt 60 ] || CHAIN="$CHAIN\\A"
+    done
+    printf x > blob
+    mcopy -i "$(spec "$IMG")" blob "::$p/G"
+    p=${p%/A}
+    mcopy -i "$(spec "$IMG")" blob "::$p/F"
+    mcopy -i "$(spec "$IMG")" blob "::$p/LONGNAME.TXT"
+    mcopy -i "$(spec "$IMG")" blob "::/TOP.TXT"
+    rm -f blob
+}
+
+# chain_lines: what du -a prints for the root of fill_chain's image,
+# given 2 KiB clusters
+chain_lines() {
+    printf '%9s  %s\\A\n' 0 "$CHAIN"
+    printf '%9s  %s\\F\n' 2 "$CHAIN"
+    p=$CHAIN
+    while [ "$p" != "$DRIVE:" ]; do
+        printf '%9s  %s\n' 2 "$p"
+        p=${p%??}
+    done
+    printf '%9s  %s\\TOP.TXT\n' 2 "$DRIVE:"
+    printf '%9s  %s\\\n' 4 "$DRIVE:"
+}
+
 # expected IMAGE KIND [ROOT]: the lines du should print for ROOT (by
 # default the drive's root) and everything in it, as "SIZE PATH" in path
 # order: KIND dirs for -k (allocated KiB) of directories only, all for -a
