@@ -6,13 +6,15 @@
  *   sanprobe             exits 0: such a program runs here
  *   sanprobe address     reads a heap block after freeing it
  *   sanprobe undefined   overflows a signed int
+ *   sanprobe abort       calls abort
  *
  * The first is an error only AddressSanitizer sees, the second only
  * UndefinedBehaviorSanitizer.  With the sanitizers each is stopped with
- * a nonzero status; without them both exit 0, and the Makefile refuses
- * to call the tests sanitized.  The values come through volatile
- * objects so that the compiler can neither see the errors nor remove
- * them.
+ * a nonzero status and a report naming the error; without them both
+ * exit 0, and tests/sanprobe.sh refuses to call the tests sanitized.
+ * The third fails with no sanitizer's report, which sanprobe.sh must
+ * not take for one.  The values come through volatile objects so that
+ * the compiler can neither see the errors nor remove them.
  */
 
 #include <limits.h>
@@ -37,6 +39,8 @@ int main(int argc, char **argv)
         sink = freed[four - 1];
     } else if (strcmp(argv[1], "undefined") == 0) {
         sink = max + four;
+    } else if (strcmp(argv[1], "abort") == 0) {
+        abort();
     }
     return sink & 0;
 }

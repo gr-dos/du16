@@ -107,8 +107,9 @@ $(SANCONFIG): FORCE
 FORCE:
 
 # tests/sanprobe.c says whether the sanitizers work here: built like
-# the tests, it must run, and must be stopped at an overflow of each
-# kind.  Without that, passing tests would say nothing.
+# the tests, it must run, and tests/sanprobe.sh must find each of its
+# errors stopped with the report of the sanitizer meant for it.  Without
+# that, passing tests would say nothing.
 $(SANDIR)/sanprobe: tests/sanprobe.c $(SANCONFIG)
 	@mkdir -p $(SANDIR)
 	@$(SANCC) $(SANFLAGS) -o $@ tests/sanprobe.c 2>$(SANDIR)/sanprobe.log || { \
@@ -120,16 +121,7 @@ $(SANDIR)/sanprobe: tests/sanprobe.c $(SANCONFIG)
 	  exit 2; }
 
 sanitize-probe: $(SANDIR)/sanprobe
-	@$(SANENV) $(SANDIR)/sanprobe || { \
-	  echo "test-sanitize: a program built with $(SANITIZE) does not run" >&2; \
-	  exit 2; }
-	@for k in address undefined; do \
-	  if $(SANENV) $(SANDIR)/sanprobe $$k >/dev/null 2>&1; then \
-	    echo "test-sanitize: $(SANCC) -fsanitize=$$k does not stop an error:" >&2; \
-	    echo "  the tests would pass without being checked" >&2; \
-	    exit 2; \
-	  fi; \
-	done
+	@$(SANENV) sh tests/sanprobe.sh $(SANDIR)/sanprobe
 
 test-sanitize: sanitize-probe $(addprefix $(SANDIR)/,$(UNITS))
 	@for t in $(addprefix $(SANDIR)/,$(UNITS)); do \
