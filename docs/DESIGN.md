@@ -90,13 +90,21 @@ hands `*.EXE` to the program as it is, so du expands it (`expand` in
   overlap: it keeps a record for each operand read, matches included,
   allocated one at a time (38 bytes and the path). Out of memory there
   is a fatal error, not a wrong total.
-- **`-c` stays quick.** The records are linked longest path first as
-  they are made, so the total is one pass. Matches of one pattern are
-  different entries of one directory and cannot overlap, so they carry
-  their operand's number and are not compared with each other, and
-  paths are compared from the end, where the entries of one directory
-  differ. `DU -SC *.*` on a directory of several hundred entries
-  therefore costs no path comparisons at all.
+- **One operand keeps nothing, even with `-c`.** When the command line
+  has a single operand there is nothing for it to overlap: the matches
+  of its pattern are different entries of one directory. Their totals
+  are added up as they are reported, with no record, no sorting and no
+  comparing, so `DU -SC *.*` takes the same memory in a directory of
+  ten entries or ten thousand. The unit tests count du's allocations
+  on a 300-entry directory: none.
+- **`-c` with more operands compares few paths.** The records are
+  linked longest path first as they are made, so the total is one pass.
+  Matches of one pattern carry their operand's number and are not
+  compared with each other, and paths are compared from the end, where
+  the entries of one directory differ. The list is still walked for
+  each record, when it is made and when it is totalled, which is
+  quadratic in the number of matches; memory runs out long before that
+  is slow.
 - **Errors.** A pattern that matches nothing (also one that matches
   only a volume label, or `.` and `..` in an empty directory) is
   reported by name, `no match`, with ERRORLEVEL 1. A missing directory

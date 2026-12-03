@@ -124,8 +124,8 @@ of an operand itself, by asking DOS for the matches.
   once.
 
 du reports each match as it finds it and keeps no list of them, so a
-pattern may match any number of entries; only `-c` needs memory for
-each (see "Limits and safety").
+pattern may match any number of entries; only `-c` with more than one
+operand needs memory for each (see "Limits and safety").
 
 ### Output
 
@@ -234,13 +234,14 @@ total of `-c` (see "What is counted").
   stack whatever the depth, wildcards included, which the DOS tests
   measure on the deepest tree du walks ([docs/STACK.md](docs/STACK.md)).
 - **Memory.** du's memory does not grow with the tree or with the
-  number of matches of a pattern. Only the grand total of `-c` keeps a
-  record for each operand and each match (about 40 bytes and its
-  path), since it must know which ones overlap; with a few hundred
-  matches or more it can run out, and du then stops with `out of
-  memory` and ERRORLEVEL 2 rather than print a wrong total. Matches of
-  one pattern are never compared with each other, so `du -sc *.*` on a
-  large directory is not slowed by them.
+  number of matches of a pattern. Only the grand total of `-c` with
+  more than one operand keeps a record for each operand and each match
+  (about 40 bytes and its path), since it must know which ones
+  overlap; with a few hundred matches or more it can run out, and du
+  then stops with `out of memory` and ERRORLEVEL 2 rather than print a
+  wrong total. With a single operand nothing can overlap, so `du -sc
+  *.*` keeps no records however large the directory, and matches of
+  one pattern are never compared with each other.
 - **Critical errors.** On DOS 3.0 and later, a disk error while du
   reads (an empty floppy drive, a bad sector) does not stop at
   `Abort, Retry, Fail?`: du answers Fail, reports the path and goes on,

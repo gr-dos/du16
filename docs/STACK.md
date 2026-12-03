@@ -9,8 +9,8 @@ measured, and how the tests keep measuring it
 
 | | Stack used, at most | Left of 2,048 |
 | --- | --- | --- |
-| DOSBox-X 2026.01.02 | 652 bytes | 1,396 bytes |
-| GR-DOS 0.06 (MS-DOS 4.00's kernel) in QEMU 10.2 | 652 bytes | 1,396 bytes |
+| DOSBox-X 2026.01.02 | 670 bytes | 1,378 bytes |
+| GR-DOS 0.06 (MS-DOS 4.00's kernel) in QEMU 10.2 | 670 bytes | 1,378 bytes |
 
 The same on the deepest tree du walks as on a flat directory: the walk
 is a loop, and what it keeps for each level is static, so the depth of
@@ -92,7 +92,7 @@ highest value:
 
     $ make test
     ...
-    stack high-water: 652 of 2048 bytes, 1396 free
+    stack high-water: 670 of 2048 bytes, 1378 free
 
 On GR-DOS the walk ends one level higher: MS-DOS 4.00 finds the 60th
 directory but fails the 126-character search of it, so du reports DOS's
