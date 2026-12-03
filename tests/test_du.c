@@ -302,6 +302,23 @@ static int err_has(const char *want)
     return 0;
 }
 
+/* du_within on copies of a and b in heap blocks of exactly their
+ * lengths: under AddressSanitizer (make test-sanitize) a read past the
+ * end of either is an error. */
+static int within(const char *a, const char *b)
+{
+    char *pa = (char *)malloc(strlen(a) + 1);
+    char *pb = (char *)malloc(strlen(b) + 1);
+    int r;
+
+    strcpy(pa, a);
+    strcpy(pb, b);
+    r = du_within(pa, pb);
+    free(pa);
+    free(pb);
+    return r;
+}
+
 /* ------------------------------------------------------------------ */
 /* disks */
 
@@ -560,6 +577,19 @@ int main(void)
     CHECK(!du_within("C:\\TOP", "C:\\TOP\\X"));
     CHECK(!du_within("D:\\TOP", "C:\\"));
     CHECK(!du_within("C:\\", "C:\\TOP"));
+    /* the ends of the paths: a shorter than b, a prefix of it, empty */
+    CHECK(within("C:\\TOP", "C:\\TOP"));
+    CHECK(within("C:\\TOP\\", "C:\\TOP"));
+    CHECK(within("C:\\", "C:\\"));
+    CHECK(within("C:\\A", "C:\\"));
+    CHECK(!within("C:\\TO", "C:\\TOP"));
+    CHECK(!within("C:", "C:\\"));
+    CHECK(!within("C", "C:\\TOP\\MID\\LEAF"));
+    CHECK(!within("", "C:\\"));
+    CHECK(!within("C:\\", ""));
+    CHECK(!within("", ""));
+    CHECK(!within("C:\\TOP", "C:\\TOQ"));
+    CHECK(!within("C:\\TOP.X", "C:\\TOP"));
     /* -c with one operand, and with none */
     du("-c", "-s", NULL);
     CHECK(out_is("       28  .\n       28  total\n"));
