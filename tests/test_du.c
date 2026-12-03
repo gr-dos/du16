@@ -19,10 +19,23 @@ struct entry {
     unsigned long size;
 };
 
-/* error injections: a search of DIR\*.* fails at once, or after one
- * entry */
+/* error injections: a search of DIR\*.* fails at once, or after
+ * broken_after entries (1 unless set); only the first faults times, if
+ * faults is not negative */
 static const char *deny_dir;
 static const char *broken_dir;
+static int broken_after;
+static int faults;
+
+/* whether an injected error is to happen now */
+static int fault(void)
+{
+    if (faults == 0)
+        return 0;
+    if (faults > 0)
+        faults--;
+    return 1;
+}
 
 static const struct entry *disk;
 static unsigned long clusters[26];
@@ -151,7 +164,8 @@ static unsigned step(du_find *f)
 
     memcpy(&id, f->reserved, sizeof id);
     s = &searches[id];
-    if (broken_dir != NULL && same(s->dir, broken_dir) && s->returned > 0)
+    if (broken_dir != NULL && same(s->dir, broken_dir) &&
+        s->returned >= broken_after && fault())
         return DOSERR_FAIL;
     /* "." and ".." come first, but not in a root */
     if (s->name[0] == '\0' && strlen(s->dir) > 3 && s->next < 0) {
@@ -214,7 +228,7 @@ static unsigned mock_findfirst(const char *path, unsigned attr, du_find *f)
     memcpy(f->reserved, &id, sizeof id);
     if (!dir_exists(s->dir))
         return DOSERR_PATH_NOT_FOUND;
-    if (deny_dir != NULL && same(s->dir, deny_dir))
+    if (deny_dir != NULL && same(s->dir, deny_dir) && fault())
         return DOSERR_ACCESS_DENIED;
     return step(f);
 }
@@ -385,6 +399,8 @@ static void reset(const struct entry *d)
 
     disk = d;
     deny_dir = broken_dir = NULL;
+    broken_after = 1;
+    faults = -1;
     memset(clusters, 0, sizeof clusters);
     clusters[0] = 1024;
     clusters[2] = 2048;
