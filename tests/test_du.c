@@ -124,12 +124,13 @@ static char *mock_fullpath(char *buf, const char *path, unsigned size)
     return buf;
 }
 
-/* A search: the directory, and the next entry of the table to look at
- * (or -2 and -1 for "." and ".."), kept in the record's reserved bytes
- * as an index into this table. */
+/* A search: the directory, the name looked for, and the next entry of
+ * the table to look at (or -2 and -1 for "." and ".."), kept in the
+ * record's reserved bytes as an index into this table. */
 struct search {
     char dir[256];
-    char name[64];          /* an exact name, or "" for *.* */
+    char fcb[11];           /* the name or pattern, as DOS matches it */
+    int wild;               /* it has a "*" or "?" */
     unsigned attr;
     int next;
     int returned;
@@ -145,6 +146,48 @@ static void parent(char *dst, const char *path)
     dst[s - path] = '\0';
     if (strlen(dst) == 2)
         strcat(dst, "\\");
+}
+
+/*
+ * A name or pattern as DOS matches them, in the 11 bytes of a directory
+ * entry: eight for the name and three for the extension, upper case,
+ * padded with spaces, a "*" filling the rest of its part with "?".  So
+ * "*.*" matches every name, "*" and "*." only names without an
+ * extension, and "A?.TXT" matches A.TXT, a "?" matching the padding.
+ */
+static void to_fcb(char *fcb, const char *name)
+{
+    int i = 0, end = 8;
+
+    memset(fcb, ' ', 11);
+    if (name[0] == '.') {       /* "." and ".." */
+        memcpy(fcb, name, strlen(name));
+        return;
+    }
+    for (; *name; name++) {
+        if (*name == '.' && end == 8) {
+            i = 8;
+            end = 11;
+        } else if (*name == '*') {
+            for (; i < end; i++)
+                fcb[i] = '?';
+        } else if (i < end) {
+            fcb[i++] = (char)(*name >= 'a' && *name <= 'z'
+                              ? *name - 'a' + 'A' : *name);
+        }
+    }
+}
+
+static int fcb_match(const char *pattern, const char *name)
+{
+    char fcb[11];
+    int i;
+
+    to_fcb(fcb, name);
+    for (i = 0; i < 11; i++)
+        if (pattern[i] != '?' && pattern[i] != fcb[i])
+            return 0;
+    return 1;
 }
 
 static void fill(du_find *f, const char *name, int attrib, unsigned long size)
@@ -167,15 +210,18 @@ static unsigned step(du_find *f)
     if (broken_dir != NULL && same(s->dir, broken_dir) &&
         s->returned >= broken_after && fault())
         return DOSERR_FAIL;
-    /* "." and ".." come first, but not in a root */
-    if (s->name[0] == '\0' && strlen(s->dir) > 3 && s->next < 0) {
-        fill(f, s->next == -2 ? "." : "..", _A_SUBDIR, 0);
-        s->next++;
-        s->returned++;
-        return 0;
+    /* "." and ".." come first, but not in a root: entries like any
+     * other, which a pattern may match */
+    for (; s->next < 0; s->next++) {
+        name = s->next == -2 ? "." : "..";
+        if (strlen(s->dir) > 3 && (s->attr & _A_SUBDIR) &&
+            fcb_match(s->fcb, name)) {
+            fill(f, name, _A_SUBDIR, 0);
+            s->next++;
+            s->returned++;
+            return 0;
+        }
     }
-    if (s->next < 0)
-        s->next = 0;
     for (; disk[s->next].path != NULL; s->next++) {
         const struct entry *e = &disk[s->next];
 
@@ -183,7 +229,7 @@ static unsigned step(du_find *f)
         if (!same(dir, s->dir))
             continue;
         name = strrchr(e->path, '\\') + 1;
-        if (s->name[0] && !same(name, s->name))
+        if (!fcb_match(s->fcb, name))
             continue;
         /* DOS: hidden, system and directory entries only if asked for;
          * a volume label only if asked for (some DOSes regardless) */
@@ -194,8 +240,8 @@ static unsigned step(du_find *f)
         s->returned++;
         return 0;
     }
-    return s->returned == 0 && s->name[0] ? DOSERR_FILE_NOT_FOUND
-                                          : DOSERR_NO_MORE_FILES;
+    return s->returned == 0 && !s->wild ? DOSERR_FILE_NOT_FOUND
+                                        : DOSERR_NO_MORE_FILES;
 }
 
 static int dir_exists(const char *dir)
@@ -221,7 +267,8 @@ static unsigned mock_findfirst(const char *path, unsigned attr, du_find *f)
     s = &searches[id];
     parent(s->dir, path);
     name = strrchr(path, '\\') + 1;
-    strcpy(s->name, strcmp(name, "*.*") == 0 ? "" : name);
+    to_fcb(s->fcb, name);
+    s->wild = strchr(name, '*') != NULL || strchr(name, '?') != NULL;
     s->attr = attr;
     s->next = -2;
     s->returned = 0;
