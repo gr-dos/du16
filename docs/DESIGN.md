@@ -111,8 +111,9 @@ operand and no more path comparisons than before.
 
 ## Repository
 
-As hello16: GitHub Actions `ci.yml` builds and runs `make test` and
-`make test-grdos` on every pull request and push to `main`, and checks
+As hello16: GitHub Actions `ci.yml` runs `make test-sanitize`, builds,
+and runs `make test` and `make test-grdos` on every pull request and
+push to `main`, and checks
 that a rebuild gives the same `du.exe`; its job, `test`, is the required
 check. `release.yml` releases when `VERSION` names an untagged version
 (see the README).

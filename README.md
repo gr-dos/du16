@@ -212,6 +212,7 @@ release's (its `.sha256` asset), both in the same change (libc16's
     make LIBC16_ROOT=../libc16   # or use a built local libc16 checkout
     make test                    # host unit tests, then DOSBox-X tests
     make unit                    # host unit tests only
+    make test-sanitize           # host unit tests under ASan and UBSan
     make dostest                 # tests/run.sh under DOSBox-X only
     make test-grdos              # tests/grdos.sh: GR-DOS in QEMU
     make clean
@@ -229,6 +230,20 @@ a byte-identical `du.exe`, which CI checks.
   overlapping operands, grand totals when overlapping operands are
   read only in part, relative paths, every error and the message for
   it, too-deep trees and write errors.
+- **Sanitizers** (`make test-sanitize`, GCC or Clang with their ASan
+  and UBSan runtimes): the same host tests, built with
+  `-fsanitize=address,undefined` into `build/sanitize`, so that an
+  out-of-bounds access, a use after free or undefined arithmetic in
+  the portable code is an error on the host before it is a wild write
+  on a 16-bit DOS machine. Some tests are there for this: the formats
+  are written into heap blocks of exactly the documented sizes, and
+  paths are compared in blocks of exactly their lengths. The target
+  first checks, with `tests/sanprobe.c`, that the compiler's
+  sanitizers stop a real error of each kind, and fails with what is
+  missing if they do not; `SANCC=clang` chooses another compiler.
+  Leaks are not looked for, since du keeps its operand list until it
+  exits. Nothing sanitized goes into the ordinary tests or `du.exe`.
+  CI runs it on every pull request.
 - **DOSBox-X** (`tests/run.sh`, `dosbox-x`, mtools, dosfstools): du on
   FAT image fixtures, a 360 KB and a 1.44 MB floppy and 32 MB and 80 MB
   hard disks with 2 KiB and 16 KiB clusters, holding zero-length,
@@ -280,6 +295,8 @@ for the branch protection.
   handler
 - `src/out.c`, `src/out.h`: writing strings without `printf`
 - `tests/test_*.c`, `tests/unit.h`: host unit tests
+- `tests/sanprobe.c`: checks that the sanitizers work, for
+  `make test-sanitize`
 - `tests/run.sh`: DOS tests under DOSBox-X
 - `tests/grdos.sh`: DOS tests on GR-DOS in QEMU
 - `tests/fixtures.sh`: the FAT image fixtures and their expected totals
