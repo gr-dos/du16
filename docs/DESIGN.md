@@ -24,6 +24,7 @@ The README describes the behaviour.
 | No operand | `.` | as Unix du |
 | Wildcards | a usage error | Unix shells expand them, DOS's does not; refusing is predictable, expanding them is future work |
 | Multiple and overlapping operands | each reported in full, in order; `-c` counts an operand inside another, or repeated, once | the report is per operand, the grand total is of the union, as GNU du's would be |
+| Grand total after a partial read | a lower bound, never double-counted: an operand counts for the larger of its own total and the sum of the operands inside it | see "Grand totals" |
 | Errors | reported on stderr with the path, rest still processed, ERRORLEVEL 1 | an incomplete total must not look complete; scripts see ERRORLEVEL |
 | Exit statuses | 0 ok, 1 something not read, 2 usage or write error | df16's and crcsum16's convention |
 | Arithmetic | 64-bit totals; per-file rounding without `size + cluster - 1` | no overflow for anything DOS can store |
@@ -63,6 +64,50 @@ cluster`, with `size` 32-bit and the result 64-bit, so a file of
 `unsigned long long` (Open Watcom implements it on the 8086 with
 helper routines). KiB and human-readable values are rounded up from
 the total, not per file.
+
+## Grand totals
+
+`-c` prints the space in the union of the operands. du keeps, for each
+operand, its full path and its total, and nothing about single files,
+so the union is worked out from containment of paths: an operand inside
+another (or the same as an earlier one) is already in the outer one's
+total.
+
+That is exact when every walk is complete. When the outer operand's
+walk failed in part, its total lacks some files, and an operand inside
+it, walked by itself, may have counted files the outer walk missed
+([issue #4](https://github.com/gr-dos/du16/issues/4)). The files the
+two walks counted may be the same, disjoint, or anything between: with
+`du -sc C:\TREE C:\TREE\CHILD`, a failure in `C:\TREE` before `CHILD`
+leaves them disjoint, and one after `CHILD` leaves `CHILD` wholly inside
+the partial total. du cannot tell these apart afterwards, so:
+
+- An operand's **value** is the larger of its own total and the sum of
+  the values of the operands directly inside it. (Those are disjoint
+  from each other, so their sum counts nothing twice.)
+- The grand total is the sum of the values of the operands that are
+  inside no other.
+- Allocated space and file lengths are each taken this way.
+
+Both candidates are on the disk and within the operand, so the value is
+a lower bound of what the operand holds, and the best one that can be
+had from the totals alone. For a complete walk it is the operand's own
+total, so nothing changes when there are no errors, and the result does
+not depend on the order of the operands. Operands that were not found
+are left out. ERRORLEVEL 1 and the diagnostics say that the total is
+not exact.
+
+The exact union would need du to know, during the outer walk, how much
+it counted inside each inner operand: every operand's path resolved
+before the first walk, and a path comparison for each directory walked,
+on every `-c` run. That was judged not worth its cost on an 8088 for a
+total that is already marked incomplete. Per-file tracking is out of
+the question in the memory du has.
+
+`grand_total` in `src/du.c` takes the operands longest path first, so
+each is finished before the operand around it, and adds each to the
+nearest operand around it: a loop, with 18 more bytes of heap for each
+operand and no more path comparisons than before.
 
 ## Repository
 

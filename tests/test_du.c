@@ -19,10 +19,23 @@ struct entry {
     unsigned long size;
 };
 
-/* error injections: a search of DIR\*.* fails at once, or after one
- * entry */
+/* error injections: a search of DIR\*.* fails at once, or after
+ * broken_after entries (1 unless set); only the first faults times, if
+ * faults is not negative */
 static const char *deny_dir;
 static const char *broken_dir;
+static int broken_after;
+static int faults;
+
+/* whether an injected error is to happen now */
+static int fault(void)
+{
+    if (faults == 0)
+        return 0;
+    if (faults > 0)
+        faults--;
+    return 1;
+}
 
 static const struct entry *disk;
 static unsigned long clusters[26];
@@ -151,7 +164,8 @@ static unsigned step(du_find *f)
 
     memcpy(&id, f->reserved, sizeof id);
     s = &searches[id];
-    if (broken_dir != NULL && same(s->dir, broken_dir) && s->returned > 0)
+    if (broken_dir != NULL && same(s->dir, broken_dir) &&
+        s->returned >= broken_after && fault())
         return DOSERR_FAIL;
     /* "." and ".." come first, but not in a root */
     if (s->name[0] == '\0' && strlen(s->dir) > 3 && s->next < 0) {
@@ -214,7 +228,7 @@ static unsigned mock_findfirst(const char *path, unsigned attr, du_find *f)
     memcpy(f->reserved, &id, sizeof id);
     if (!dir_exists(s->dir))
         return DOSERR_PATH_NOT_FOUND;
-    if (deny_dir != NULL && same(s->dir, deny_dir))
+    if (deny_dir != NULL && same(s->dir, deny_dir) && fault())
         return DOSERR_ACCESS_DENIED;
     return step(f);
 }
@@ -385,6 +399,8 @@ static void reset(const struct entry *d)
 
     disk = d;
     deny_dir = broken_dir = NULL;
+    broken_after = 1;
+    faults = -1;
     memset(clusters, 0, sizeof clusters);
     clusters[0] = 1024;
     clusters[2] = 2048;
@@ -616,6 +632,103 @@ int main(void)
        "\\DDDDDDDD\\DDDDDDDD\\DDDDDDDD", NULL);
     CHECK(rc == RC_FAIL && out_is(""));
     CHECK(err_has(": path too long\n"));
+
+    /*
+     * -c when operands overlap and a walk fails in part: the total is
+     * never more than is on the disk, and takes what was counted inside
+     * a partly read operand when that is more than it found itself
+     */
+    reset(tree);
+    /* C:\TOP fails before it reaches MID, which is read by itself */
+    broken_dir = "C:\\TOP";
+    du("-sc", "C:\\TOP", "C:\\TOP\\MID", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(out_is(
+        "        0  C:\\TOP\n"
+        "       14  C:\\TOP\\MID\n"
+        "       14  total\n"));
+    CHECK(strcmp(errbuf, "du: C:\\TOP: disk error\n") == 0);
+    /* in either order */
+    du("-sc", "C:\\TOP\\MID", "C:\\TOP", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(out_is(
+        "       14  C:\\TOP\\MID\n"
+        "        0  C:\\TOP\n"
+        "       14  total\n"));
+    /* and with a file operand inside it: 14 + 4 */
+    du("-sc", "C:\\TOP", "C:\\TOP\\MID", "C:\\TOP\\OVER.DAT", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(strstr(outbuf, "       18  total\n") != NULL);
+    /* in bytes: 14096 */
+    du("-sbc", "C:\\TOP", "C:\\TOP\\MID", NULL);
+    CHECK(strstr(outbuf, "    14096  total\n") != NULL);
+    /* the same operand twice, read in full only the first time, or only
+     * the second */
+    faults = 1;
+    du("-sc", "C:\\TOP", "C:\\TOP", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(out_is(
+        "        0  C:\\TOP\n"
+        "       22  C:\\TOP\n"
+        "       22  total\n"));
+    broken_after = 3;       /* ".", "..", ZERO.DAT */
+    faults = 1;
+    du("-sc", "c:\\top", "C:\\TOP\\MID", "C:\\TOP", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(strstr(outbuf, "       22  total\n") != NULL);
+    faults = -1;
+    /* the root fails after TOP, before WORK: a mid-directory error */
+    broken_dir = "C:\\";
+    broken_after = 4;       /* VOLUME, ROOT.TXT, EMPTY, TOP */
+    du("-sc", "C:\\", "C:\\TOP", NULL);
+    CHECK(rc == RC_FAIL);
+    /* TOP was counted before the failure: not counted twice */
+    CHECK(out_is(
+        "       24  C:\\\n"
+        "       22  C:\\TOP\n"
+        "       24  total\n"));
+    CHECK(strcmp(errbuf, "du: C:\\: disk error\n") == 0);
+    /* WORK was not, but du cannot know: the larger, a lower bound */
+    du("-sc", "C:\\", "C:\\WORK", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(strstr(outbuf, "       24  total\n") != NULL);
+    /* both: 22 + 4 is more than the root's own 24 */
+    du("-sc", "C:\\TOP", "C:\\", "C:\\WORK", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(strstr(outbuf, "       26  total\n") != NULL);
+    /* nested three deep: MID is inside TOP inside the root, once */
+    du("-sc", "C:\\TOP\\MID", "C:\\", "C:\\WORK", "C:\\TOP", "C:\\TOP\\MID",
+       NULL);
+    CHECK(strstr(outbuf, "       26  total\n") != NULL);
+    /* a directory that cannot be read, inside and as an operand: TOP
+     * without MID is 8, MID by itself 0 */
+    broken_dir = NULL;
+    deny_dir = "C:\\TOP\\MID";
+    du("-sc", "C:\\TOP", "C:\\TOP\\MID", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(out_is(
+        "        8  C:\\TOP\n"
+        "        0  C:\\TOP\\MID\n"
+        "        8  total\n"));
+    CHECK(strcmp(errbuf, "du: C:\\TOP\\MID: access denied\n"
+                         "du: C:\\TOP\\MID: access denied\n") == 0);
+    /* an operand on another drive is added as before: 8 + 3 */
+    du("-sc", "C:\\TOP\\MID", "A:\\", "C:\\TOP", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(strstr(outbuf, "       11  total\n") != NULL);
+    /* MID can be read the second time.  All 22 KiB of TOP have now been
+     * seen, 8 and 14, but du cannot tell that the 8 were not in MID:
+     * the larger, 14, which is the lower bound it is sure of */
+    faults = 1;
+    du("-sc", "C:\\TOP", "C:\\TOP\\MID", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(out_is(
+        "        8  C:\\TOP\n"
+        "       14  C:\\TOP\\MID\n"
+        "       14  total\n"));
+    CHECK(strcmp(errbuf, "du: C:\\TOP\\MID: access denied\n") == 0);
+    deny_dir = NULL;
+    faults = -1;
 
     /* the deepest tree: every level that fits is walked and counted,
      * one line each, and the two that do not fit are reported */

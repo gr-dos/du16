@@ -127,6 +127,28 @@ it. Operands are compared by their full path (`_fullpath`), so `C:\DOS`
 and `c:\dos\..\DOS` are the same, but a drive reached through `SUBST`
 or `JOIN` is not recognised as the same directory.
 
+**The grand total when something could not be read.** With
+ERRORLEVEL 1 the `total` line is a lower bound: space du is sure is
+used by the operands, counted once. An operand that was not found adds
+nothing. If an operand was read only in part (a directory in it could
+not be read, or a disk error ended a search) and another operand is
+inside it, du does not know which files the partial read counted, so
+it cannot add the two without risking counting files twice. It takes
+the larger of what the outer operand's own read found and what was
+counted in the operands inside it:
+
+    C:\> du -sc C:\DATA C:\DATA\OLD
+    du: C:\DATA\OLD: disk error
+            8  C:\DATA
+           14  C:\DATA\OLD
+           14  total
+
+Here `C:\DATA\OLD` failed while `C:\DATA` was read and succeeded by
+itself: `C:\DATA` holds at least 14 KiB, and in fact 22, but du cannot
+tell that the 8 it first found were not inside `OLD`. The order of the
+operands makes no difference to the total. When everything is read, an
+operand inside another adds nothing, as above.
+
 ## ERRORLEVEL
 
 | ERRORLEVEL | Meaning |
@@ -137,7 +159,8 @@ or `JOIN` is not recognised as the same directory.
 
 Each problem is reported on standard error, naming the path, and du
 goes on with the rest: the other operands, and the rest of the tree. So
-a total printed with ERRORLEVEL 1 is a lower bound.
+a total printed with ERRORLEVEL 1 is a lower bound, and so is the grand
+total of `-c` (see "What is counted").
 
 ## Limits and safety
 
@@ -203,8 +226,9 @@ a byte-identical `du.exe`, which CI checks.
   formats, option parsing, and the whole report against a mock disk
   (`tests/test_du.c`): nesting, hidden and system entries, volume
   labels, `.` and `..`, empty directories and roots, files over 4 GB,
-  overlapping operands, relative paths, every error and the message
-  for it, too-deep trees and write errors.
+  overlapping operands, grand totals when overlapping operands are
+  read only in part, relative paths, every error and the message for
+  it, too-deep trees and write errors.
 - **DOSBox-X** (`tests/run.sh`, `dosbox-x`, mtools, dosfstools): du on
   FAT image fixtures, a 360 KB and a 1.44 MB floppy and 32 MB and 80 MB
   hard disks with 2 KiB and 16 KiB clusters, holding zero-length,

@@ -12,7 +12,9 @@ struct tot {
 /* An operand, for the grand total. */
 struct seen {
     char *path;             /* absolute; NULL if it could not be read */
-    struct tot t;
+    unsigned len;           /* of path; 0 once it is in the grand total */
+    struct tot t;           /* what its walk counted */
+    struct tot in;          /* what the operands inside it come to */
 };
 
 struct walk {
@@ -299,26 +301,53 @@ static int operand(struct walk *w, unsigned long *clusters, struct tot *t)
     return 0;
 }
 
-/* The grand total: each operand counts once, and not if it is inside
- * another one (an earlier one, if they are the same). */
-static void grand_total(struct walk *w, const struct seen *s, int n)
+/* The larger of each of t's counts and u's, in t. */
+static void larger(struct tot *t, const struct tot *u)
+{
+    if (u->alloc > t->alloc)
+        t->alloc = u->alloc;
+    if (u->bytes > t->bytes)
+        t->bytes = u->bytes;
+}
+
+/*
+ * The grand total: the space in the union of the operands, each file
+ * counted once.  An operand inside another one (or the same as it)
+ * adds nothing to a complete count of the outer one, which already
+ * holds its files.  But the outer one's walk may have failed in part,
+ * and then what was counted inside it may be more than it found
+ * itself; du does not know which files a partial walk counted, so it
+ * cannot add the two.  An operand therefore comes to the larger of its
+ * own count and the sum of the operands directly inside it, worked out
+ * the same way: all of it is on the disk, and nothing is counted
+ * twice.  For a complete walk that is its own count.
+ *
+ * Operands are taken longest path first, so those inside an operand
+ * are done before it, and each is added to the nearest operand around
+ * it: the one with the longest path, or to the total if there is none.
+ */
+static void grand_total(struct walk *w, struct seen *s, int n)
 {
     struct tot t;
-    int i, j, inside;
+    int i, j, k;
     char size[24];
 
     t.alloc = t.bytes = 0;
-    for (i = 0; i < n; i++) {
-        if (s[i].path == NULL)
-            continue;
-        inside = 0;
-        for (j = 0; j < n && !inside; j++)
-            if (j != i && s[j].path != NULL &&
-                du_within(s[i].path, s[j].path) &&
-                (j < i || !du_within(s[j].path, s[i].path)))
-                inside = 1;
-        if (!inside)
-            add(&t, &s[i].t);
+    for (;;) {
+        i = -1;
+        for (j = 0; j < n; j++)
+            if (s[j].len != 0 && (i < 0 || s[j].len > s[i].len))
+                i = j;
+        if (i < 0)
+            break;
+        larger(&s[i].t, &s[i].in);
+        s[i].len = 0;
+        k = -1;
+        for (j = 0; j < n; j++)
+            if (s[j].len != 0 && (k < 0 || s[j].len > s[k].len) &&
+                du_within(s[i].path, s[j].path))
+                k = j;
+        add(k < 0 ? &t : &s[k].in, &s[i].t);
     }
     fmt_size(size, w->o->apparent ? t.bytes : t.alloc, w->o->unit);
     put(w->out, size, "  total\n", NULL);
@@ -367,6 +396,8 @@ int du_run(const struct options *o, int argc, char **argv,
             continue;
         }
         s[n].path = NULL;
+        s[n].len = 0;
+        s[n].in.alloc = s[n].in.bytes = 0;
         if (operand(&w, clusters, &s[n].t) == 0) {
             s[n].path = (char *)malloc(strlen(path) + 1);
             if (s[n].path == NULL) {
@@ -374,6 +405,7 @@ int du_run(const struct options *o, int argc, char **argv,
                 return RC_FATAL;
             }
             strcpy(s[n].path, path);
+            s[n].len = (unsigned)strlen(path);
         }
         n++;
     }
