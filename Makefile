@@ -33,7 +33,8 @@ HDRS = src/du.h src/options.h src/format.h src/dosfs.h src/out.h
 
 OBJS = $(patsubst src/%.c,build/dos/%.obj,$(SRCS))
 
-UNIT = build/test_format build/test_options build/test_du
+UNITS = test_format test_options test_du
+UNIT  = $(addprefix build/,$(UNITS))
 
 du.exe: $(OBJS) $(LIBC16) $(TOOLS_ENV)
 	$(WATCOM_ENV) && wlink option quiet, nodefaultlibs, map=build/du.map \
@@ -56,23 +57,18 @@ $(TOOLS_ENV): $(LIBC16)
 	watcom=$$(sh $(LIBC16_DIR)/tools/fetch-watcom $(CURDIR)/build/tools) \
 	  && printf 'WATCOM=%s\nexport WATCOM\n' "$$watcom" > $@
 
-build/test_format: tests/test_format.c tests/unit.h src/format.c src/format.h \
-		src/options.h
-	@mkdir -p build
-	$(HOSTCC) $(HOSTCFLAGS) -Isrc -o $@ tests/test_format.c src/format.c
+# The host unit tests: each is its test and the sources it tests.
+test_format_SRCS  = tests/test_format.c src/format.c
+test_options_SRCS = tests/test_options.c src/options.c src/out.c
+test_du_SRCS      = tests/test_du.c src/du.c src/options.c src/format.c \
+                    src/out.c
 
-build/test_options: tests/test_options.c tests/unit.h src/options.c src/options.h \
-		src/out.c src/out.h
+define unit_rules
+build/$(1): $$($(1)_SRCS) tests/unit.h $$(HDRS)
 	@mkdir -p build
-	$(HOSTCC) $(HOSTCFLAGS) -Isrc -o $@ tests/test_options.c src/options.c \
-		src/out.c
-
-build/test_du: tests/test_du.c tests/unit.h src/du.c src/du.h \
-		src/options.c src/options.h src/format.c src/format.h \
-		src/out.c src/out.h
-	@mkdir -p build
-	$(HOSTCC) $(HOSTCFLAGS) -Isrc -o $@ tests/test_du.c src/du.c \
-		src/options.c src/format.c src/out.c
+	$$(HOSTCC) $$(HOSTCFLAGS) -Isrc -o $$@ $$($(1)_SRCS)
+endef
+$(foreach t,$(UNITS),$(eval $(call unit_rules,$(t))))
 
 unit: $(UNIT)
 	@for t in $(UNIT); do echo "$$t"; ./$$t || exit 1; done
