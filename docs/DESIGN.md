@@ -28,7 +28,7 @@ The README describes the behaviour.
 | Exit statuses | 0 ok, 1 something not read, 2 usage or write error | df16's and crcsum16's convention |
 | Arithmetic | 64-bit totals; per-file rounding without `size + cluster - 1` | no overflow for anything DOS can store |
 | Path length | 128 bytes, checked before every copy into the path | DOS's own paths are 64 characters; 128 covers anything a DOS can search, and bounds depth |
-| Depth | at most 62 levels (from the path limit); one static search record per level | a looping, damaged directory tree cannot run forever or overrun the 2 KiB stack |
+| Depth | at most 62 levels (from the path limit); the walk is a loop, with a static search record and running total per level | a looping, damaged directory tree cannot run forever, and the depth of a tree costs no stack: measured, about 620 bytes of the 2 KiB are used ([STACK.md](STACK.md)) |
 | Critical errors | Fail during each disk-reading DOS call, previous handler back after | as df16: unattended runs never stop at `Abort, Retry, Fail?` |
 
 ## Structure
@@ -41,9 +41,11 @@ The DOS calls are behind a small interface, `struct du_ops` in
 the walk, the totals, the messages and the exit statuses are tested
 without an emulator.
 
-The walk (`walk` in `src/du.c`) keeps the absolute path in one static
-128-byte buffer and one DOS search record per level in a static array,
-so it needs a few bytes of stack per level. A directory is searched
+The walk (`walk` in `src/du.c`) is a loop, not a recursion. It keeps
+the absolute path in one static 128-byte buffer, and one DOS search
+record, running total and path length per level in static arrays, so
+the stack it needs does not depend on the depth of the tree
+([STACK.md](STACK.md)). A directory is searched
 with `*.*` and hidden, system and directory attributes; entries with
 the volume-label attribute (which includes long-name entries) and `.`
 and `..` are skipped. Its line is written after its contents.

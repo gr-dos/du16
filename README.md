@@ -7,7 +7,7 @@ complements [df16](https://github.com/gr-dos/df16), which reports each
 drive's free and used space.
 
 The resulting `du.exe` is a small-model, real-mode 8086 executable
-(about 8 KB on disk and 14 KB of memory) that runs on any DOS from
+(about 8 KB on disk and 15 KB of memory) that runs on any DOS from
 an original PC or NEC V20 up. It is tested under DOSBox-X and on
 GR-DOS (MS-DOS 4.00's kernel), and it only ever reads the disk.
 
@@ -148,8 +148,11 @@ a total printed with ERRORLEVEL 1 is a lower bound.
   elsewhere: a directory too deep is reported (`path too long`,
   ERRORLEVEL 1) and skipped, and the levels above it are counted. The
   limit also bounds how deep du goes (at most 62 levels), so a damaged
-  disk whose directories loop cannot make it run forever, and du uses a
-  fixed 2 KiB stack whatever the tree.
+  disk whose directories loop cannot make it run forever.
+- **The stack does not grow with the tree.** The walk is a loop over
+  static per-level records, and du uses about 620 bytes of its 2 KiB
+  stack whatever the depth, which the DOS tests measure on the deepest
+  tree du walks ([docs/STACK.md](docs/STACK.md)).
 - **Critical errors.** On DOS 3.0 and later, a disk error while du
   reads (an empty floppy drive, a bad sector) does not stop at
   `Abort, Retry, Fail?`: du answers Fail, reports the path and goes on,
@@ -212,15 +215,18 @@ a byte-identical `du.exe`, which CI checks.
   boot sector, and checked against the clusters mtools' `mdu` finds in
   each file's FAT chain. Also exit statuses and output for missing
   paths, invalid drives and usage errors, `--help` and `--version`, the
-  critical-error handler (`tests/int24.c`), and that the images are
-  unchanged afterwards.
+  critical-error handler (`tests/int24.c`), du's stack high-water mark
+  on the deepest tree it walks (`tests/stack.c`,
+  [docs/STACK.md](docs/STACK.md)), and that the images are unchanged
+  afterwards.
 - **GR-DOS** (`tests/grdos.sh`, `qemu-system-i386`): the GR-DOS 0.06
   release's 1.44 MB floppy, pinned by SHA-256, booted in QEMU with the
   same kind of fixtures. A real DOS kernel decides what a directory
   search returns (DOSBox-X returns hidden files even when not asked
   for them), `CHKDSK` cross-checks a whole drive's total, and a second
   boot with an empty B: drive checks that a critical error gives
-  ERRORLEVEL 1, not a prompt.
+  ERRORLEVEL 1, not a prompt, and measures the stack again on a real
+  kernel.
 - **Real hardware**: [docs/HARDWARE.md](docs/HARDWARE.md) is a smoke
   test for an XT-class PC or NEC V20 with a floppy or CF card.
 
@@ -255,9 +261,11 @@ for the branch protection.
 - `tests/fixtures.sh`: the FAT image fixtures and their expected totals
 - `tests/checks.sh`: checks shared by the DOS tests
 - `tests/int24.c`: DOS test of the critical-error handler
+- `tests/stack.c`: DOS measurement of du's stack use
 - `help/DU.txt`: the `HELP DU` topic for GR-DOS
 - `docs/DESIGN.md`: the design decisions
 - `docs/HARDWARE.md`: the real-hardware smoke test
+- `docs/STACK.md`: du's stack use and how it is measured
 - `Makefile`, `scripts/fetch-libc16`: the build
 - `VERSION`: the version, compiled in and printed by `--version`
 

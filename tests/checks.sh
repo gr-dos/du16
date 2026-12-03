@@ -79,6 +79,33 @@ has() {
     fi
 }
 
+# du.exe's stack, the linker's default, and what is to be left of it for
+# the interrupt handlers that borrow the stack of whatever is running
+# (docs/STACK.md)
+STACK_SIZE=2048
+STACK_RESERVE=512
+stack_max=0
+
+# stack STEP: the last line of DUSTACK.EXE's ON.TXT (tests/stack.c) is
+# "stack N", and N leaves the reserve; the lines before it go to got.txt
+stack() {
+    used=$(out "$1" | sed -n '$s/^stack \([0-9][0-9]*\)$/\1/p')
+    out "$1" | sed '$d' > got.txt
+    if [ -z "$used" ]; then
+        not_ok "step $1: no stack measurement: $(out "$1" | tail -n 1)"
+    elif [ $((used + STACK_RESERVE)) -gt $STACK_SIZE ]; then
+        not_ok "step $1: $used bytes of stack used, over $((STACK_SIZE - STACK_RESERVE))"
+    else
+        ok
+        [ "$used" -le "$stack_max" ] || stack_max=$used
+    fi
+}
+
+# stack_report: the highest measurement
+stack_report() {
+    echo "stack high-water: $stack_max of $STACK_SIZE bytes, $((STACK_SIZE - stack_max)) free"
+}
+
 # value IMAGE KIND PATH: the expected number for one path
 value() {
     expected "$1" "$2" | P=$3 awk '$2 == ENVIRON["P"] { print $1 }'

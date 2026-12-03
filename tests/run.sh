@@ -24,10 +24,14 @@
 # src/dosfs.c, which du's own steps cannot reach because DOSBox-X never
 # raises a critical error for its drives.
 #
+# DUSTACK.EXE (tests/stack.c) is du measuring its own stack, on F:, a
+# hard disk image holding the deepest tree du walks (docs/STACK.md).
+#
 # To add a test: add a step to steps.bat (command, then "call rc N")
 # and the matching checks below.
 #
-# Usage: tests/run.sh [path/to/du.exe [path/to/int24.exe]]
+# Usage: tests/run.sh [path/to/du.exe [path/to/int24.exe
+#                     [path/to/dustack.exe]]]
 # Environment: DOSBOX (default dosbox-x), KEEP=1 to keep the work
 #              directory.
 
@@ -36,6 +40,7 @@ set -u
 top=$(cd "$(dirname "$0")/.." && pwd)
 exe=${1:-$top/du.exe}
 int24=${2:-$top/build/int24.exe}
+dustack=${3:-$top/build/dustack.exe}
 DOSBOX=${DOSBOX:-dosbox-x}
 
 for t in "$DOSBOX" mformat mcopy mattrib minfo mdu mshortname mkfs.fat; do
@@ -43,6 +48,7 @@ for t in "$DOSBOX" mformat mcopy mattrib minfo mdu mshortname mkfs.fat; do
 done
 [ -f "$exe" ] || { echo "$exe not found" >&2; exit 2; }
 [ -f "$int24" ] || { echo "$int24 not found" >&2; exit 2; }
+[ -f "$dustack" ] || { echo "$dustack not found" >&2; exit 2; }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/dosdu.XXXXXX")
 LC_ALL=C
@@ -59,6 +65,7 @@ cd "$work" || exit 2
 mkdir c c/T c/T/SUB
 cp "$exe" c/du.exe
 cp "$int24" c/int24.exe
+cp "$dustack" c/dustack.exe
 head -c 1234 /dev/urandom > c/T/ONE.DAT
 head -c 5678 /dev/urandom > c/T/SUB/TWO.DAT
 : > c/T/SUB/EMPTY.DAT
@@ -92,6 +99,11 @@ for i in fd360 fd1440 hd2k hd16k; do
     fi
     sha256sum $i.img > $i.sha
 done
+
+mkhdd hdchain.img 65 4
+begin hdchain.img F
+fill_chain
+sha256sum hdchain.img > hdchain.sha
 
 rc_bat c > c/rc.bat
 
@@ -198,6 +210,21 @@ call rc 41
 rem --- -- ends the options
 du -s -- A:\TREE >o42.txt
 call rc 42
+rem --- stack use on the deepest tree: every line, errors at the bottom
+dustack -a F:\ >o43.txt
+call rc 43
+dustack -abc F:\ >o44.txt
+call rc 44
+dustack -ah F:\ >o45.txt
+call rc 45
+dustack +ff126 -a F:\ >o46.txt
+call rc 46
+dustack +fn126 -a F:\ >o47.txt
+call rc 47
+dustack -sc F:\ F:\A Q:\ F:\NOSUCH >o48.txt
+call rc 48
+du -a F:\ >o49.txt
+call rc 49
 EOS
 
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 300 \
@@ -208,6 +235,7 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 300 \
     -c "imgmount b \"$work/fd1440.img\" -t floppy" \
     -c "imgmount d \"$work/hd2k.img\" -t hdd" \
     -c "imgmount e \"$work/hd16k.img\" -t hdd" \
+    -c "imgmount f \"$work/hdchain.img\" -t hdd" \
     -c "c:" -c "steps.bat" -c "exit" >dosbox.log 2>&1
 
 # ------------------------------------------------------------------
@@ -394,8 +422,45 @@ expect 42 <<EOF
 $(printf '%9s  A:\\TREE' "$(value fd360.img dirs 'A:\TREE')")
 EOF
 
+# stack use (tests/stack.c): the deepest tree, with every line written
+# and both "path too long" errors, 61 directories down
+check "du.exe has a $STACK_SIZE-byte stack" \
+    grep -Eq "^STACK +STACK +DGROUP +[0-9a-f:]+ +$(printf '%08x' $STACK_SIZE)\$" "$top/build/du.map"
+rc 43 1
+stack 43
+chain_lines > want.txt
+compare 43 "output differs"
+rc 44 1
+stack 44
+check "step 44: total in bytes" [ "$(tail -n 1 got.txt)" = '        2  total' ]
+rc 45 1
+stack 45
+check "step 45: -h" [ "$(tail -n 1 got.txt)" = '   4.0KiB  F:\' ]
+# a search that fails 60 directories down, and one that fails part way
+# there and in every directory above: reported by DOS error number
+rc 46 1
+stack 46
+check "step 46: F is not reached" [ "$(tail -n 1 got.txt)" = '        2  F:\' ]
+rc 47 1
+stack 47
+check "step 47: nothing is counted" [ "$(tail -n 1 got.txt)" = '        0  F:\' ]
+rc 48 1
+stack 48
+cat > want.txt <<'EOF'
+        4  F:\
+        2  F:\A
+        4  total
+EOF
+compare 48 "output differs"
+# du itself, with its own stack, prints the same
+rc 49 1
+expect 49 <<EOF
+$(chain_lines)
+EOF
+stack_report
+
 # du only reads: the images are as they were made
-for i in fd360 fd1440 hd2k hd16k; do
+for i in fd360 fd1440 hd2k hd16k hdchain; do
     check "$i.img unchanged" sha256sum -c --quiet $i.sha
 done
 
