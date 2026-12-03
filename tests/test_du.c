@@ -399,6 +399,36 @@ static const struct entry tree[] = {
     { NULL, 0, 0 }
 };
 
+/* for wildcard operands: C:\W holds names with and without an
+ * extension, hidden and system files, and directories of each kind;
+ * in 2 KiB clusters its files are 26 KiB, GAMES 14, DOCS.DIR 2 and
+ * NOEXT 2: 44 */
+static const struct entry wilddisk[] = {
+    { "C:\\WVOL", _A_VOLID, 0 },
+    { "C:\\W", D, 0 },
+    { "C:\\W\\FILE1.TXT", 0, 100 },
+    { "C:\\W\\FILE2.TXT", 0, 3000 },
+    { "C:\\W\\FILE10.TXT", 0, 1 },
+    { "C:\\W\\FILE.TXT", 0, 1 },
+    { "C:\\W\\README", 0, 5000 },
+    { "C:\\W\\PROG.EXE", 0, 2048 },
+    { "C:\\W\\HID.EXE", H, 1 },
+    { "C:\\W\\SYS.EXE", S | _A_RDONLY, 4097 },
+    { "C:\\W\\GAMES", D, 0 },
+    { "C:\\W\\GAMES\\G1.DAT", 0, 10000 },
+    { "C:\\W\\GAMES\\DEEP", D, 0 },
+    { "C:\\W\\GAMES\\DEEP\\D.BIN", 0, 2049 },
+    { "C:\\W\\DOCS.DIR", D, 0 },
+    { "C:\\W\\DOCS.DIR\\A.DOC", 0, 1 },
+    { "C:\\W\\NOEXT", D | H, 0 },
+    { "C:\\W\\NOEXT\\N.TXT", 0, 1 },
+    { "C:\\W\\EMPTYDIR", D, 0 },
+    { "A:\\X.TXT", 0, 1500 },
+    { "A:\\SUB", D, 0 },
+    { "A:\\SUB\\ONE.TXT", 0, 1024 },
+    { NULL, 0, 0 }
+};
+
 /* a directory chain deeper than DU_PATHMAX allows */
 static struct entry deep[40];
 static char deep_paths[40][300];
@@ -838,6 +868,213 @@ int main(void)
         CHECK(strcmp(errbuf, want) == 0);
     }
     broken_dir = NULL;
+
+    /*
+     * wildcard operands: each match is an operand, in directory order
+     */
+    reset(wilddisk);
+    strcpy(cwd[2], "\\W");
+    /* every name, hidden and system ones too; not "." and ".." */
+    du("-s", "*.*", NULL);
+    CHECK(rc == RC_OK);
+    CHECK(out_is(
+        "        2  FILE1.TXT\n"
+        "        4  FILE2.TXT\n"
+        "        2  FILE10.TXT\n"
+        "        2  FILE.TXT\n"
+        "        6  README\n"
+        "        2  PROG.EXE\n"
+        "        2  HID.EXE\n"
+        "        6  SYS.EXE\n"
+        "       14  GAMES\n"
+        "        2  DOCS.DIR\n"
+        "        2  NOEXT\n"
+        "        0  EMPTYDIR\n"));
+    CHECK(errbuf[0] == '\0');
+    /* without -s a matched directory is walked like any operand, while
+     * the search for the next match goes on; the pattern is not applied
+     * below it.  A matched file has its line without -a */
+    du("G*.*", "*.EXE", NULL);
+    CHECK(rc == RC_OK);
+    CHECK(out_is(
+        "        4  GAMES\\DEEP\n"
+        "       14  GAMES\n"
+        "        2  PROG.EXE\n"
+        "        2  HID.EXE\n"
+        "        6  SYS.EXE\n"));
+    du("-a", "*.DIR", "GAMES\\*.*", NULL);
+    CHECK(out_is(
+        "        2  DOCS.DIR\\A.DOC\n"
+        "        2  DOCS.DIR\n"
+        "       10  GAMES\\G1.DAT\n"
+        "        4  GAMES\\DEEP\\D.BIN\n"
+        "        4  GAMES\\DEEP\n"));
+    /* DOS's matching, not a Unix shell's: "?" matches the padding of a
+     * shorter name, and "*" alone only names without an extension */
+    du("file?.txt", NULL);
+    CHECK(out_is(
+        "        2  FILE1.TXT\n"
+        "        4  FILE2.TXT\n"
+        "        2  FILE.TXT\n"));
+    du("-s", "*", NULL);
+    CHECK(out_is(
+        "        6  README\n"
+        "       14  GAMES\n"
+        "        2  NOEXT\n"
+        "        0  EMPTYDIR\n"));
+    du("-s", "*.", "????.*", NULL);
+    CHECK(out_is(
+        "        6  README\n"
+        "       14  GAMES\n"
+        "        2  NOEXT\n"
+        "        0  EMPTYDIR\n"
+        "        2  FILE.TXT\n"
+        "        2  PROG.EXE\n"
+        "        2  HID.EXE\n"
+        "        6  SYS.EXE\n"
+        "        2  DOCS.DIR\n"));
+    /* units and apparent sizes */
+    du("-b", "*.EXE", NULL);
+    CHECK(out_is(
+        "     2048  PROG.EXE\n"
+        "        1  HID.EXE\n"
+        "     4097  SYS.EXE\n"));
+    du("-sh", "G*", NULL);
+    CHECK(out_is("  14.0KiB  GAMES\n"));
+    /* names keep the operand as given up to the pattern: absolute,
+     * relative to a directory, to another drive's directory, to "..",
+     * with "/" */
+    du("-s", "c:\\w\\g*.*", "C:\\W\\GAMES\\*.*", NULL);
+    CHECK(out_is(
+        "       14  c:\\w\\GAMES\n"
+        "       10  C:\\W\\GAMES\\G1.DAT\n"
+        "        4  C:\\W\\GAMES\\DEEP\n"));
+    du("-s", "games\\*.dat", ".\\*.DIR", "c:*.exe", "C:/W/G*.*", NULL);
+    CHECK(out_is(
+        "       10  games\\G1.DAT\n"
+        "        2  .\\DOCS.DIR\n"
+        "        2  c:PROG.EXE\n"
+        "        2  c:HID.EXE\n"
+        "        6  c:SYS.EXE\n"
+        "       14  C:/W/GAMES\n"));
+    strcpy(cwd[0], "\\SUB");
+    du("a:*.*", "A:\\*.*", "A:..\\*.TXT", NULL);
+    CHECK(rc == RC_OK);
+    CHECK(out_is(
+        "        1  a:ONE.TXT\n"
+        "        2  A:\\X.TXT\n"
+        "        1  A:\\SUB\n"
+        "        2  A:..\\X.TXT\n"));
+    cwd[0][0] = '\0';
+    strcpy(cwd[2], "\\W\\GAMES");
+    du("-s", "..\\*.EXE", "\\*.*", NULL);
+    CHECK(out_is(
+        "        2  ..\\PROG.EXE\n"
+        "        2  ..\\HID.EXE\n"
+        "        6  ..\\SYS.EXE\n"
+        "       44  \\W\n"));
+    strcpy(cwd[2], "\\W");
+
+    /* -c: every match counts once, with other patterns and with the
+     * operands they are inside or around */
+    du("-sc", "*.EXE", NULL);
+    CHECK(out_is(
+        "        2  PROG.EXE\n"
+        "        2  HID.EXE\n"
+        "        6  SYS.EXE\n"
+        "       10  total\n"));
+    du("-sc", "*.EXE", "*.TXT", NULL);
+    CHECK(strstr(outbuf, "       20  total\n") != NULL);
+    du("-sc", "*.*", NULL);
+    CHECK(strstr(outbuf, "       44  total\n") != NULL);
+    du("-sc", "*.*", "GAMES", "C:\\W\\GAMES\\DEEP", "*.EXE", "g*.*", NULL);
+    CHECK(rc == RC_OK);
+    CHECK(strstr(outbuf, "       44  total\n") != NULL);
+    du("-sc", "GAMES\\*.*", "C:\\W", "*.*", NULL);
+    CHECK(strstr(outbuf, "       44  total\n") != NULL);
+    du("-sc", "G*.*", "GAMES\\*.*", "PROG.EXE", "P*.EXE", NULL);
+    CHECK(out_is(
+        "       14  GAMES\n"
+        "       10  GAMES\\G1.DAT\n"
+        "        4  GAMES\\DEEP\n"
+        "        2  PROG.EXE\n"
+        "        2  PROG.EXE\n"
+        "       16  total\n"));
+    du("-sbc", "*.EXE", "A:\\*.*", NULL);
+    CHECK(strstr(outbuf, "     8670  total\n") != NULL);
+
+    /* a pattern that matches nothing: an error naming it, and the
+     * other operands are still reported */
+    du("-sc", "*.ZZZ", "PROG.EXE", "Z?", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(out_is(
+        "        2  PROG.EXE\n"
+        "        2  total\n"));
+    CHECK(strcmp(errbuf, "du: *.ZZZ: no match\n"
+                         "du: Z?: no match\n") == 0);
+    /* an empty directory has only "." and "..", and a root's volume
+     * label is not a match */
+    du("EMPTYDIR\\*.*", "C:\\WV*.*", NULL);
+    CHECK(rc == RC_FAIL && out_is(""));
+    CHECK(strcmp(errbuf, "du: EMPTYDIR\\*.*: no match\n"
+                         "du: C:\\WV*.*: no match\n") == 0);
+    /* a directory that is not there, a drive that is not */
+    du("-s", "NOSUCH\\*.*", "Q:*.*", "*.EXE", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(strstr(outbuf, "        6  SYS.EXE\n") != NULL);
+    CHECK(strcmp(errbuf, "du: NOSUCH\\*.*: no such file or directory\n"
+                         "du: Q:*.*: drive Q: is invalid or not ready\n")
+          == 0);
+    reset(emptydisk);
+    du("A:\\*.*", NULL);
+    CHECK(rc == RC_FAIL && out_is(""));
+    CHECK(strcmp(errbuf, "du: A:\\*.*: no match\n") == 0);
+    /* a wildcard in a directory name is refused before anything is read */
+    reset(wilddisk);
+    du("-s", "C:\\W\\PROG.EXE", "C:\\*\\PROG.EXE", NULL);
+    CHECK(rc == -1 && out_is(""));
+    CHECK(err_has("du: wildcards are only expanded in the last name of "
+                  "'C:\\*\\PROG.EXE'\n"));
+    CHECK(nsearches == 0);
+
+    /* the search for matches fails part way: what was matched is
+     * reported, and the error names the pattern */
+    strcpy(cwd[2], "\\W");
+    broken_dir = "C:\\W";
+    broken_after = 2;
+    du("-sc", "*.TXT", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(out_is(
+        "        2  FILE1.TXT\n"
+        "        4  FILE2.TXT\n"
+        "        6  total\n"));
+    CHECK(strcmp(errbuf, "du: *.TXT: disk error\n") == 0);
+    broken_dir = NULL;
+    /* a matched directory that cannot be read: the rest is matched */
+    deny_dir = "C:\\W\\GAMES";
+    du("-s", "*.*", NULL);
+    CHECK(rc == RC_FAIL);
+    CHECK(strstr(outbuf, "        0  GAMES\n        2  DOCS.DIR\n") != NULL);
+    CHECK(strcmp(errbuf, "du: GAMES: access denied\n") == 0);
+    deny_dir = NULL;
+
+    /* matches at the end of the path limit: the one that fits is
+     * reported, the directory that cannot be searched and the name
+     * that is too long are errors */
+    reset(chain);
+    {
+        char arg[160], want[600];
+
+        sprintf(arg, "%s\\*.*", chain_paths[59]);
+        du("-s", arg, NULL);
+        CHECK(rc == RC_FAIL);
+        sprintf(want, "        0  %s\n        2  %s\n",
+                chain_paths[60], chain_paths[61]);
+        CHECK(out_is(want));
+        sprintf(want, "du: %s: path too long\ndu: %s: path too long\n",
+                chain_paths[60], chain_paths[62]);
+        CHECK(strcmp(errbuf, want) == 0);
+    }
 
     /* write errors */
     {

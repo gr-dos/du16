@@ -29,7 +29,8 @@ struct options {
  * grouped (-sc).  Options (and "--") are removed by setting their argv
  * entries to NULL, leaving the operands in order.  Operands are checked
  * with check_operand, so a malformed one is a usage error before any
- * disk is touched.
+ * disk is touched.  Wildcard operands are left as they are: DOS does not
+ * expand them, and du does that as it reads the disk.
  */
 int parse_options(int argc, char **argv, struct options *o, FILE *err);
 
@@ -42,8 +43,17 @@ int parse_options(int argc, char **argv, struct options *o, FILE *err);
  * "\FOO" are the current drive; "1:", "" and "FOO:" are malformed. */
 int operand_drive(const char *arg);
 
-/* NULL if arg is a usable operand, else why not ("invalid drive or
- * path", "wildcards are not supported"). */
+/* The last component of an operand: what follows its last "\", "/" or
+ * ":", which may be nothing ("C:\DOS\", "A:"). */
+const char *operand_name(const char *arg);
+
+/* Nonzero if an operand's last component is a pattern: it has a "*" or
+ * a "?". */
+int operand_wild(const char *arg);
+
+/* NULL if arg is a usable operand, else why not: "invalid drive or
+ * path", or that it has a wildcard in a directory name ("C:\*\X"),
+ * which du does not expand. */
 const char *check_operand(const char *arg);
 
 #endif

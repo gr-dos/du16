@@ -101,11 +101,16 @@ int main(void)
     CHECK(parse("1:", NULL) == OPT_USAGE);
     CHECK(parse("c:\\dos", "foo:", NULL) == OPT_USAGE);
     CHECK(parse("c:\\a:b", NULL) == OPT_USAGE);
-    CHECK(parse("*.*", NULL) == OPT_USAGE);
-    CHECK(parse("c:\\dos\\*.exe", NULL) == OPT_USAGE);
-    CHECK(parse("FILE?.TXT", NULL) == OPT_USAGE);
+    /* wildcards: in the last name only */
+    CHECK(parse("c:\\*\\x", NULL) == OPT_USAGE);
+    CHECK(parse("c:\\d?s\\*.exe", NULL) == OPT_USAGE);
+    CHECK(parse("*\\", NULL) == OPT_USAGE);
+    CHECK(parse("*/x.txt", NULL) == OPT_USAGE);
+    CHECK(parse("?:\\x", NULL) == OPT_USAGE);
+    CHECK(parse("*:", NULL) == OPT_USAGE);
     /* the operand check comes before the run, wherever it is */
-    CHECK(parse("c:", "*", "-a", NULL) == OPT_USAGE);
+    CHECK(parse("c:", "*\\x", "-a", NULL) == OPT_USAGE);
+    CHECK(parse("c:", "--", "-a", "?\\x", NULL) == OPT_USAGE);
 
     /* operands are kept in order, options removed */
     CHECK(parse("-s", "C:\\", "-c", "a:", ".", NULL) == OPT_RUN);
@@ -114,6 +119,10 @@ int main(void)
     CHECK(strcmp(left(), "-a") == 0);
     CHECK(parse("-a", "--", "--", NULL) == OPT_RUN && o.all);
     CHECK(strcmp(left(), "--") == 0);
+    /* wildcard operands are left for du to expand */
+    CHECK(parse("-s", "*.*", "c:\\dos\\*.exe", "FILE?.TXT", "a:*", "?",
+                NULL) == OPT_RUN);
+    CHECK(strcmp(left(), "*.* c:\\dos\\*.exe FILE?.TXT a:* ?") == 0);
 
     /* drives */
     CHECK(operand_drive("C:") == 2);
@@ -128,7 +137,27 @@ int main(void)
     CHECK(operand_drive("CC:") == DRIVE_BAD);
     CHECK(operand_drive(":") == DRIVE_BAD);
     CHECK(check_operand("C:\\DOS") == NULL);
-    CHECK(check_operand("C:\\DOS\\*") != NULL);
+    CHECK(check_operand("C:\\DOS\\*") == NULL);
+    CHECK(check_operand("C:*.*") == NULL);
+    CHECK(check_operand("..\\?") == NULL);
+    CHECK(check_operand("C:\\D*\\X") != NULL);
+    CHECK(check_operand("C:\\DOS\\*\\") != NULL);
+    CHECK(check_operand("C:/D?S/X") != NULL);
+
+    /* the last name, and whether it is a pattern */
+    CHECK(strcmp(operand_name("C:\\DOS\\*.EXE"), "*.EXE") == 0);
+    CHECK(strcmp(operand_name("C:*.EXE"), "*.EXE") == 0);
+    CHECK(strcmp(operand_name("a/b/c"), "c") == 0);
+    CHECK(strcmp(operand_name("FILE?.TXT"), "FILE?.TXT") == 0);
+    CHECK(strcmp(operand_name("C:\\DOS\\"), "") == 0);
+    CHECK(strcmp(operand_name("C:"), "") == 0);
+    CHECK(strcmp(operand_name(""), "") == 0);
+    CHECK(operand_wild("*.*"));
+    CHECK(operand_wild("C:\\DOS\\A?.TXT"));
+    CHECK(operand_wild("C:*"));
+    CHECK(!operand_wild("C:\\DOS"));
+    CHECK(!operand_wild("C:\\DOS\\"));
+    CHECK(!operand_wild("."));
     CHECK(check_operand("") != NULL);
 
     fclose(sink);

@@ -46,6 +46,14 @@ static char path[DU_PATHMAX];
 static du_find finds[DU_MAXDEPTH];
 static struct level levels[DU_MAXDEPTH];
 
+/* The search for a wildcard operand's matches, which goes on while each
+ * match is walked: DOS keeps the whole state of a search in its record,
+ * so the walk's searches, in records of their own, do not disturb it.
+ * And the name shown for a match: the operand with the match in place
+ * of the pattern. */
+static du_find match;
+static char shown[DU_PATHMAX + 13];
+
 static void add(struct tot *t, const struct tot *u)
 {
     t->alloc += u->alloc;
@@ -248,76 +256,9 @@ static void walk(struct walk *w, unsigned len, struct tot *t)
     *t = levels[0].t;
 }
 
-/* Reports one operand.  Returns 0 if it was found (the walk may still
- * have failed in part), with its total in t. */
-static int operand(struct walk *w, unsigned long *clusters, struct tot *t)
-{
-    int drive = operand_drive(w->arg);
-    unsigned e;
-    char letter[2], buf[24];
-
-    t->alloc = t->bytes = 0;
-    if (drive == DRIVE_CURRENT)
-        drive = w->ops->current_drive();
-    if (drive < 0 || drive > 25) {
-        put(w->err, "du: ", w->arg, ": invalid drive\n", NULL);
-        w->rc = RC_FAIL;
-        return -1;
-    }
-    if (clusters[drive] == 0)
-        clusters[drive] = w->ops->cluster_size(drive);
-    if (clusters[drive] == 0) {
-        letter[0] = (char)('A' + drive);
-        letter[1] = '\0';
-        put(w->err, "du: ", w->arg, ": drive ", letter,
-            ": is invalid or not ready\n", NULL);
-        w->rc = RC_FAIL;
-        return -1;
-    }
-    w->cluster = clusters[drive];
-    if (w->ops->fullpath(path, w->arg, DU_PATHMAX) == NULL) {
-        put(w->err, "du: ", w->arg, ": path too long\n", NULL);
-        w->rc = RC_FAIL;
-        return -1;
-    }
-    w->base = (unsigned)strlen(path);
-    /* a root is not in any directory, so it cannot be searched for */
-    if (w->base != 3) {
-        e = w->ops->findfirst(path, DU_ATTRS, &finds[0]);
-        if (e == DOSERR_FILE_NOT_FOUND || e == DOSERR_PATH_NOT_FOUND ||
-            e == DOSERR_NO_MORE_FILES) {
-            put(w->err, "du: ", w->arg, ": no such file or directory\n",
-                NULL);
-            w->rc = RC_FAIL;
-            return -1;
-        }
-        if (e != 0) {
-            put(w->err, "du: ", w->arg, ": ", dos_error(e, buf), "\n", NULL);
-            w->rc = RC_FAIL;
-            return -1;
-        }
-        if (!(finds[0].attrib & _A_SUBDIR)) {
-            file(w, &finds[0], t);
-            line(w, t);
-            return 0;
-        }
-    }
-    walk(w, w->base, t);
-    line(w, t);
-    return 0;
-}
-
-/* The larger of each of t's counts and u's, in t. */
-static void larger(struct tot *t, const struct tot *u)
-{
-    if (u->alloc > t->alloc)
-        t->alloc = u->alloc;
-    if (u->bytes > t->bytes)
-        t->bytes = u->bytes;
-}
-
 /* Keeps the operand just read, whose path is in path and whose total is
- * t, for the grand total, if there is to be one.  Returns 0, or -1 if
+ * t, for the grand total, if there is to be one.  group is the number
+ * of the command-line operand it comes from.  Returns 0, or -1 if
  * there is no memory for it, which has been reported. */
 static int note(struct walk *w, unsigned group, const struct tot *t)
 {
@@ -344,6 +285,152 @@ static int note(struct walk *w, unsigned group, const struct tot *t)
     return 0;
 }
 
+/* Finds the drive of the operand w->arg and its cluster size, and puts
+ * its absolute path in path.  Returns 0, or -1 if that cannot be done,
+ * which has been reported. */
+static int resolve(struct walk *w, unsigned long *clusters)
+{
+    int drive = operand_drive(w->arg);
+    char letter[2];
+
+    if (drive == DRIVE_CURRENT)
+        drive = w->ops->current_drive();
+    if (drive < 0 || drive > 25) {
+        put(w->err, "du: ", w->arg, ": invalid drive\n", NULL);
+        w->rc = RC_FAIL;
+        return -1;
+    }
+    if (clusters[drive] == 0)
+        clusters[drive] = w->ops->cluster_size(drive);
+    if (clusters[drive] == 0) {
+        letter[0] = (char)('A' + drive);
+        letter[1] = '\0';
+        put(w->err, "du: ", w->arg, ": drive ", letter,
+            ": is invalid or not ready\n", NULL);
+        w->rc = RC_FAIL;
+        return -1;
+    }
+    w->cluster = clusters[drive];
+    if (w->ops->fullpath(path, w->arg, DU_PATHMAX) == NULL) {
+        put(w->err, "du: ", w->arg, ": path too long\n", NULL);
+        w->rc = RC_FAIL;
+        return -1;
+    }
+    return 0;
+}
+
+/* A diagnostic about the operand w->arg itself. */
+static void fail_arg(struct walk *w, const char *why)
+{
+    put(w->err, "du: ", w->arg, ": ", why, "\n", NULL);
+    w->rc = RC_FAIL;
+}
+
+/* Reports one operand.  Returns 0 if it was found (the walk may still
+ * have failed in part), with its total in t and its path in path. */
+static int operand(struct walk *w, unsigned long *clusters, struct tot *t)
+{
+    unsigned e;
+    char buf[24];
+
+    t->alloc = t->bytes = 0;
+    if (resolve(w, clusters) != 0)
+        return -1;
+    w->base = (unsigned)strlen(path);
+    /* a root is not in any directory, so it cannot be searched for */
+    if (w->base != 3) {
+        e = w->ops->findfirst(path, DU_ATTRS, &finds[0]);
+        if (e == DOSERR_FILE_NOT_FOUND || e == DOSERR_PATH_NOT_FOUND ||
+            e == DOSERR_NO_MORE_FILES) {
+            fail_arg(w, "no such file or directory");
+            return -1;
+        }
+        if (e != 0) {
+            fail_arg(w, dos_error(e, buf));
+            return -1;
+        }
+        if (!(finds[0].attrib & _A_SUBDIR)) {
+            file(w, &finds[0], t);
+            line(w, t);
+            return 0;
+        }
+    }
+    walk(w, w->base, t);
+    line(w, t);
+    return 0;
+}
+
+/*
+ * Reports a wildcard operand: each file and directory its last name
+ * matches, as an operand of its own, in the order DOS finds them.  The
+ * pattern is DOS's to match (INT 21h AH=4Eh), so "*.*" is every name
+ * and "*" only those without an extension; hidden and system entries
+ * match, and volume labels, "." and ".." are passed over.  A match is
+ * shown as the operand with its name in place of the pattern, so
+ * "C:GAMES\*.*" gives "C:GAMES\DOOM".  Nothing is kept of a match once
+ * it is reported, but its total if there is to be a grand total.
+ * Returns 0, or -1 if there is no memory for that.
+ */
+static int expand(struct walk *w, unsigned long *clusters, unsigned group)
+{
+    const char *pattern = w->arg;
+    unsigned pre = (unsigned)(operand_name(pattern) - pattern);
+    unsigned dir, n, e;
+    int found = 0;
+    struct tot t;
+    char buf[24];
+
+    if (resolve(w, clusters) != 0)
+        return 0;
+    if (pre >= DU_PATHMAX) {
+        fail_arg(w, "path too long");
+        return 0;
+    }
+    memcpy(shown, pattern, pre);
+    /* the pattern follows the last "\" of its absolute path */
+    dir = (unsigned)(strrchr(path, '\\') - path) + 1;
+    e = w->ops->findfirst(path, DU_ATTRS, &match);
+    for (; e == 0; e = w->ops->findnext(&match)) {
+        if ((match.attrib & _A_VOLID) || dots(match.name))
+            continue;
+        found = 1;
+        n = (unsigned)strlen(match.name);
+        memcpy(shown + pre, match.name, n + 1);
+        w->arg = shown;
+        if (dir + n + 1 > DU_PATHMAX) {
+            fail_arg(w, "path too long");
+            continue;
+        }
+        memcpy(path + dir, match.name, n + 1);
+        w->base = dir + n;
+        t.alloc = t.bytes = 0;
+        if (match.attrib & _A_SUBDIR)
+            walk(w, w->base, &t);
+        else
+            file(w, &match, &t);
+        line(w, &t);
+        if (note(w, group, &t) != 0)
+            return -1;
+    }
+    w->arg = pattern;
+    if (e == DOSERR_PATH_NOT_FOUND)
+        fail_arg(w, "no such file or directory");
+    else if (e != DOSERR_NO_MORE_FILES && e != DOSERR_FILE_NOT_FOUND)
+        fail_arg(w, dos_error(e, buf));
+    else if (!found)
+        fail_arg(w, "no match");
+    return 0;
+}
+
+/* The larger of each of t's counts and u's, in t. */
+static void larger(struct tot *t, const struct tot *u)
+{
+    if (u->alloc > t->alloc)
+        t->alloc = u->alloc;
+    if (u->bytes > t->bytes)
+        t->bytes = u->bytes;
+}
+
 /*
  * The grand total: the space in the union of the operands, each file
  * counted once.  An operand inside another one (or the same as it)
@@ -360,7 +447,8 @@ static int note(struct walk *w, unsigned group, const struct tot *t)
  * operand are done before it, and each is added to the nearest operand
  * around it: the first one after it in the list that it is inside, or
  * to the total if there is none.  Two operands of one group are never
- * compared: they are different entries of one directory.
+ * compared: they are the matches of one pattern, different entries of
+ * one directory.
  */
 static void grand_total(struct walk *w)
 {
@@ -411,8 +499,13 @@ int du_run(const struct options *o, int argc, char **argv,
         if (argv[i] == NULL)
             continue;
         w.arg = argv[i];
-        if (operand(&w, clusters, &t) == 0 && note(&w, (unsigned)i, &t) != 0)
+        if (operand_wild(argv[i])) {
+            if (expand(&w, clusters, (unsigned)i) != 0)
+                return RC_FATAL;
+        } else if (operand(&w, clusters, &t) == 0 &&
+                   note(&w, (unsigned)i, &t) != 0) {
             return RC_FATAL;
+        }
     }
     if (o->total)
         grand_total(&w);

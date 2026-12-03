@@ -33,12 +33,35 @@ int operand_drive(const char *arg)
     return lower(arg[0]) - 'a';
 }
 
+const char *operand_name(const char *arg)
+{
+    const char *name = arg;
+
+    for (; *arg; arg++)
+        if (*arg == '\\' || *arg == '/' || *arg == ':')
+            name = arg + 1;
+    return name;
+}
+
+static int wild(const char *s, const char *end)
+{
+    for (; s != end && *s; s++)
+        if (*s == '*' || *s == '?')
+            return 1;
+    return 0;
+}
+
+int operand_wild(const char *arg)
+{
+    return wild(operand_name(arg), NULL);
+}
+
 const char *check_operand(const char *arg)
 {
     if (operand_drive(arg) == DRIVE_BAD)
         return "invalid drive or path";
-    if (strchr(arg, '*') || strchr(arg, '?'))
-        return "wildcards are not supported";
+    if (wild(arg, operand_name(arg)))
+        return "wildcards are only expanded in the last name of";
     return NULL;
 }
 

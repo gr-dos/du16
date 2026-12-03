@@ -183,7 +183,7 @@ du -x >o29.txt
 call rc 29
 du -a -s A:\ >o30.txt
 call rc 30
-du A:\*.* >o31.txt
+du A:\*\A.TXT >o31.txt
 call rc 31
 du --bogus >o32.txt
 call rc 32

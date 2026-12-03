@@ -72,7 +72,9 @@ struct du_ops {
 
 /*
  * Report the operands left non-NULL in argv[1..argc-1] by
- * parse_options, or the current directory if there are none.  Lines go
+ * parse_options, or the current directory if there are none.  An
+ * operand whose last name has a "*" or "?" stands for the files and
+ * directories DOS finds for it.  Lines go
  * to out and diagnostics to err.  Returns the exit status.
  */
 int du_run(const struct options *o, int argc, char **argv,
