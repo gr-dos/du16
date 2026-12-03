@@ -79,15 +79,17 @@ test_format_SRCS  = tests/test_format.c src/format.c
 test_options_SRCS = tests/test_options.c src/options.c src/out.c
 test_du_SRCS      = tests/test_du.c src/du.c src/options.c src/format.c \
                     src/out.c
+# du.c's malloc is the test's, which counts the calls
+test_du_FLAGS     = -Dmalloc=counted_malloc
 
 define unit_rules
 build/$(1): $$($(1)_SRCS) tests/unit.h $$(HDRS)
 	@mkdir -p build
-	$$(HOSTCC) $$(HOSTCFLAGS) -Isrc -o $$@ $$($(1)_SRCS)
+	$$(HOSTCC) $$(HOSTCFLAGS) $$($(1)_FLAGS) -Isrc -o $$@ $$($(1)_SRCS)
 
 $$(SANDIR)/$(1): $$($(1)_SRCS) tests/unit.h $$(HDRS) $$(SANCONFIG)
 	@mkdir -p $$(SANDIR)
-	$$(SANCC) $$(SANFLAGS) -Isrc -o $$@ $$($(1)_SRCS)
+	$$(SANCC) $$(SANFLAGS) $$($(1)_FLAGS) -Isrc -o $$@ $$($(1)_SRCS)
 endef
 $(foreach t,$(UNITS),$(eval $(call unit_rules,$(t))))
 

@@ -73,11 +73,13 @@ mkfloppy fd360.img 360
 CS=$(cluster fd360.img)
 begin fd360.img B
 fill_tree
+fill_wild
 
 mkhdd hd2k.img 65 4
 CS=$(cluster hd2k.img)
 begin hd2k.img C
 fill_tree
+fill_wild
 fill_deep
 
 mkhdd hd16k.img 163 32
@@ -192,6 +194,42 @@ rem --- DOS's own count of the space files take
 du -s D:\ >o18.txt
 call rc 18
 chkdsk D: >o19.txt
+rem --- wildcard operands, matched by DOS: every name, ? and *
+du -s B:\WILD\*.* >o31.txt
+call rc 31
+du B:\WILD\G*.* b:\wild\*.exe >o32.txt
+call rc 32
+du -a B:\WILD\FILE?.TXT B:\WILD\*.DIR >o33.txt
+call rc 33
+du -s B:\WILD\* >o34.txt
+call rc 34
+du -s B:\WILD\*. >o35.txt
+call rc 35
+rem --- relative to the current directory, here and on another drive
+b:
+cd \WILD
+a:\du -s *.EXE GAMES\*.* ..\TREE\*.TXT >a:\o36.txt
+call a:\rc 36
+a:\du -sc *.* GAMES B:\WILD\GAMES\DEEP *.EXE >a:\o37.txt
+call a:\rc 37
+a:
+du -sh B:*.TXT b:games\*.* >o38.txt
+call rc 38
+b:
+cd \
+a:
+rem --- no match, an empty directory, a missing one
+du -s B:\WILD\*.ZZZ B:\WILD\PROG.EXE >o39.txt
+call rc 39
+du B:\EMPTY\*.* B:\NOSUCH\*.* Q:\*.* >o40.txt
+call rc 40
+rem --- grand totals, bytes, a root
+du -sc C:\WILD\*.EXE C:\WILD C:\WILD\*.TXT >o41.txt
+call rc 41
+du -bc C:\WILD\*.EXE >o42.txt
+call rc 42
+du -s B:\*.* >o43.txt
+call rc 43
 EOS
 
 # B: empty: DOS raises a critical error, which du answers Fail
@@ -218,6 +256,11 @@ call rc 29
 rem --- and with the critical error
 dustack -s B:\ C:\TREE >o30.txt
 call rc 30
+rem --- wildcards: the stack, and a critical error in the search
+dustack -sc D:\*.* D:\A\*.* >o44.txt
+call rc 44
+du -s B:*.* C:\WILD\*.EXE >o45.txt
+call rc 45
 EOS
 
 boot boot1.img steps1.txt
@@ -326,11 +369,95 @@ expect 22 <<EOF
 $(printf '%9s  C:\\TREE' "$(value hd2k.img dirs 'C:\TREE')")
 EOF
 
+# wildcard operands, matched by MS-DOS: every entry of the directory is
+# a match of *.*, in directory order, the hidden and system ones too
+# (du asks DOS for them), each with its own line
+W='B:\WILD'
+rc 31 0
+expect 31 <<EOF
+$(rows fd360.img "$W" "$W\\" FILE1.TXT FILE2.TXT FILE10.TXT FILE.TXT README \
+    PROG.EXE HID.EXE SYS.EXE GAMES DOCS.DIR NOEXT EMPTYDIR)
+EOF
+# a matched directory is walked while the search for matches goes on
+rc 32 0
+expect 32 <<EOF
+$(row fd360.img "$W\\GAMES\\DEEP")
+$(row fd360.img "$W\\GAMES")
+$(rows fd360.img "$W" 'b:\wild\' PROG.EXE HID.EXE SYS.EXE)
+EOF
+# ? matches the end of a shorter name (FILE.TXT), not two characters
+rc 33 0
+expect 33 <<EOF
+$(rows fd360.img "$W" "$W\\" FILE1.TXT FILE2.TXT FILE.TXT 'DOCS.DIR\A.DOC' DOCS.DIR)
+EOF
+# * alone, like *., is every name without an extension, and no other
+for n in 34 35; do
+    rc $n 0
+    expect $n <<EOF
+$(rows fd360.img "$W" "$W\\" README GAMES NOEXT EMPTYDIR)
+EOF
+done
+rc 36 0
+expect 36 <<EOF
+$(rows fd360.img "$W" '' PROG.EXE HID.EXE SYS.EXE)
+$(rows fd360.img "$W\\GAMES" 'GAMES\' G1.DAT DEEP)
+$(row fd360.img 'B:\TREE\A.TXT' '..\TREE\A.TXT')
+EOF
+rc 37 0
+expect 37 <<EOF
+$(rows fd360.img "$W" '' FILE1.TXT FILE2.TXT FILE10.TXT FILE.TXT README \
+    PROG.EXE HID.EXE SYS.EXE GAMES DOCS.DIR NOEXT EMPTYDIR)
+$(row fd360.img "$W\\GAMES" GAMES)
+$(row fd360.img "$W\\GAMES\\DEEP")
+$(rows fd360.img "$W" '' PROG.EXE HID.EXE SYS.EXE)
+$(printf '%9s  total' "$(value fd360.img dirs "$W")")
+EOF
+rc 38 0
+out 38 | awk '{ sub(/\.0KiB$/, "", $1); print $1, $2 }' > got.txt
+{
+    rows fd360.img "$W" 'B:' FILE1.TXT FILE2.TXT FILE10.TXT FILE.TXT
+    rows fd360.img "$W\\GAMES" 'b:games\' G1.DAT DEEP
+} | awk '{ print $1, $2 }' > want.txt
+compare 38 "output differs"
+rc 39 1
+expect 39 <<EOF
+$(row fd360.img "$W\\PROG.EXE")
+EOF
+rc 40 1
+expect 40 < /dev/null
+W='C:\WILD'
+rc 41 0
+expect 41 <<EOF
+$(rows hd2k.img "$W" "$W\\" PROG.EXE HID.EXE SYS.EXE)
+$(row hd2k.img "$W")
+$(rows hd2k.img "$W" "$W\\" FILE1.TXT FILE2.TXT FILE10.TXT FILE.TXT)
+$(printf '%9s  total' "$(value hd2k.img dirs "$W")")
+EOF
+rc 42 0
+expect 42 <<'EOF'
+     2048  C:\WILD\PROG.EXE
+        1  C:\WILD\HID.EXE
+     4097  C:\WILD\SYS.EXE
+     6146  total
+EOF
+# a root: everything in it, and not the volume label
+rc 43 0
+expect 43 <<EOF
+$(rows fd360.img 'B:' 'B:\' ZERO.DAT ONE.DAT EXACT.DAT OVER.DAT TWICE.DAT \
+    UNDER.DAT HIDDEN.DAT SYSTEM.DAT HSR.DAT EMPTY TREE HIDDIR SYSDIR LFN WILD)
+EOF
+# an empty drive: the pattern is an error, without a prompt, and the
+# next one is still matched
+rc 45 1
+expect 45 <<EOF
+$(rows hd2k.img "$W" "$W\\" PROG.EXE HID.EXE SYS.EXE)
+EOF
+
 # stack use (tests/stack.c) on the deepest tree.  MS-DOS 4.00 finds the
 # 60th directory but fails the search of it, whose path with "\*.*" is
 # 126 characters, so here the walk ends with DOS's error rather than
 # du's "path too long", and F is not counted
-for n in 23 24 25 26 27 28 30; do
+for n in 23 24 25 26 27 28 30 44; do
     rc $n 1
     stack $n
 done
@@ -359,6 +486,15 @@ cat > want.txt <<EOF
 $(printf '%9s  C:\\TREE' "$(value hd2k.img dirs 'C:\TREE')")
 EOF
 compare 30 "output differs"
+# with matches walked as far down as DOS goes
+stack 44
+cat > want.txt <<'EOF'
+        0  D:\A
+        2  D:\TOP.TXT
+        0  D:\A\A
+        2  total
+EOF
+compare 44 "output differs"
 stack_report
 
 for i in fd360 hd2k hd16k hdchain; do

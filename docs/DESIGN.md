@@ -22,14 +22,14 @@ The README describes the behaviour.
 | Output | size right-aligned in 9 columns, two spaces, path; post-order | DOS `SORT` sorts right-aligned numbers by size; fits 80 columns; post-order is Unix du's |
 | Paths shown | the operand as typed, then the DOS names below it | as Unix du; scripts get back what they gave |
 | No operand | `.` | as Unix du |
-| Wildcards | a usage error | Unix shells expand them, DOS's does not; refusing is predictable, expanding them is future work |
+| Wildcards | expanded by du in an operand's last name, with DOS's own search; each match is an operand; no match is ERRORLEVEL 1; a wildcard in a directory name is a usage error | Unix shells expand them, DOS's does not, so `DU *.*` has to work in the program; see "Wildcard operands" |
 | Multiple and overlapping operands | each reported in full, in order; `-c` counts an operand inside another, or repeated, once | the report is per operand, the grand total is of the union, as GNU du's would be |
 | Grand total after a partial read | a lower bound, never double-counted: an operand counts for the larger of its own total and the sum of the operands inside it | see "Grand totals" |
 | Errors | reported on stderr with the path, rest still processed, ERRORLEVEL 1 | an incomplete total must not look complete; scripts see ERRORLEVEL |
 | Exit statuses | 0 ok, 1 something not read, 2 usage or write error | df16's and crcsum16's convention |
 | Arithmetic | 64-bit totals; per-file rounding without `size + cluster - 1` | no overflow for anything DOS can store |
 | Path length | 128 bytes, checked before every copy into the path | DOS's own paths are 64 characters; 128 covers anything a DOS can search, and bounds depth |
-| Depth | at most 62 levels (from the path limit); the walk is a loop, with a static search record and running total per level | a looping, damaged directory tree cannot run forever, and the depth of a tree costs no stack: measured, about 620 bytes of the 2 KiB are used ([STACK.md](STACK.md)) |
+| Depth | at most 62 levels (from the path limit); the walk is a loop, with a static search record and running total per level | a looping, damaged directory tree cannot run forever, and the depth of a tree costs no stack: measured, about 650 bytes of the 2 KiB are used ([STACK.md](STACK.md)) |
 | Critical errors | Fail during each disk-reading DOS call, previous handler back after | as df16: unattended runs never stop at `Abort, Retry, Fail?` |
 
 ## Structure
@@ -55,6 +55,66 @@ Each operand is resolved with `_fullpath`; a root is a directory, and
 anything else is looked up with a directory search for the path
 itself, which says whether it is a file or a directory and gives a
 file's length. Cluster sizes are asked for once per drive.
+
+## Wildcard operands
+
+[Issue #6](https://github.com/gr-dos/du16/issues/6). `COMMAND.COM`
+hands `*.EXE` to the program as it is, so du expands it (`expand` in
+`src/du.c`).
+
+- **DOS does the matching.** The operand is made absolute with
+  `_fullpath`, which only rewrites text and leaves the pattern alone,
+  and given to the directory search (INT 21h AH=4Eh/4Fh) with the same
+  attributes a walk asks for. du has no matcher of its own, so what
+  matches is exactly what DOS says: `*.*` everything, `*` only names
+  without an extension, `?` also the end of a shorter name. That is
+  less convenient than a Unix shell's `*`, but it is what `DIR` and
+  every other DOS program do with a full pattern, and it cannot
+  disagree with the DOS it runs on. The GR-DOS tests check these cases
+  on MS-DOS 4.00's kernel.
+- **Each match is an operand.** A file gets its line and a directory
+  is walked, exactly as if it had been typed; the pattern plays no part
+  below a match. The name shown is the operand's text up to the
+  pattern, then the matched name, so relative and drive-relative
+  patterns give relative names.
+- **The search is not disturbed by the walk.** DOS keeps the whole
+  state of a search in the 43-byte record the program gives it, and
+  libc16 points DOS at that record for each call. The search for
+  matches has a static record of its own, apart from the walk's
+  per-level ones, so walking a matched directory, however deep, leaves
+  it where it was. This is the mechanism the walk already relies on
+  between its own levels.
+- **Nothing is kept of a match.** Matches are reported as they are
+  found, so there is no expanded argument list and no limit on their
+  number. The exception is `-c`, which needs to know which operands
+  overlap: it keeps a record for each operand read, matches included,
+  allocated one at a time (38 bytes and the path). Out of memory there
+  is a fatal error, not a wrong total.
+- **One operand keeps nothing, even with `-c`.** When the command line
+  has a single operand there is nothing for it to overlap: the matches
+  of its pattern are different entries of one directory. Their totals
+  are added up as they are reported, with no record, no sorting and no
+  comparing, so `DU -SC *.*` takes the same memory in a directory of
+  ten entries or ten thousand. The unit tests count du's allocations
+  on a 300-entry directory: none.
+- **`-c` with more operands compares few paths.** The records are
+  linked longest path first as they are made, so the total is one pass.
+  Matches of one pattern carry their operand's number and are not
+  compared with each other, and paths are compared from the end, where
+  the entries of one directory differ. The list is still walked for
+  each record, when it is made and when it is totalled, which is
+  quadratic in the number of matches; memory runs out long before that
+  is slow.
+- **Errors.** A pattern that matches nothing (also one that matches
+  only a volume label, or `.` and `..` in an empty directory) is
+  reported by name, `no match`, with ERRORLEVEL 1. A missing directory
+  is `no such file or directory`, and a DOS error in the search names
+  the pattern; what was matched before it is reported. A match whose
+  path would not fit in 128 bytes is reported and passed over.
+- **Only the last name.** `C:\*\SAVE` would need du to search each
+  level itself and keep a search open per level of pattern. It is
+  refused as a usage error, by name, before anything is read, rather
+  than handed to DOS, which would fail it as a path not found.
 
 ## Arithmetic
 
@@ -162,7 +222,7 @@ the same problem on GR-DOS, whatever du does.
 
 ## Future work
 
-- Wildcard operands (`du *.EXE`).
+- Wildcards in directory names (`du C:\*\SAVE`).
 - A maximum depth for the lines shown (GNU `-d`).
 - Counting directories' own clusters, by reading the FAT.
 - Exact FAT32 cluster sizes on DOS 7 (INT 21h AX=7303h).

@@ -42,7 +42,9 @@ static void usage(void)
         "\n"
         "Sizes are the space allocated to files, rounded up to the\n"
         "drive's cluster size; directories' own clusters are not counted.\n"
-        "With no operand, report the current directory.\n"
+        "With no operand, report the current directory.  A last name with\n"
+        "* or ? stands for each file and directory it matches (*.* for\n"
+        "all, * for those without an extension).\n"
         "\n"
         "ERRORLEVEL is 0 on success, 1 if anything could not be read, and\n"
         "2 for a usage or write error.\n",

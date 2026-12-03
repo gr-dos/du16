@@ -29,7 +29,8 @@ checks that the real machine, its BIOS and its disks agree.
 | 10 | `DU Q:\` (no such drive) | an error, ERRORLEVEL 1 |
 | 11 | `DU -X` | a usage message, ERRORLEVEL 2 |
 | 12 | `DU C:\ >NUL` on the largest tree, timed | it finishes; note the time |
-| 13 | `DIR` on the drives used, before and after | nothing changed (dates, sizes, free space) |
+| 13 | `DU -S *.*` in a directory with files, a subdirectory and a hidden file, and `DU -SC A:\*.*` | a line for each entry `DIR` shows and for the hidden file, none for `.` and `..`; the total is step 4's |
+| 14 | `DIR` on the drives used, before and after | nothing changed (dates, sizes, free space) |
 
 On a machine with a write-protected floppy, step 4 also shows that du
 never writes. With a CF card, step 3 is the larger-cluster case: CF

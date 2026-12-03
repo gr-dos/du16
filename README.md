@@ -7,7 +7,7 @@ complements [df16](https://github.com/gr-dos/df16), which reports each
 drive's free and used space.
 
 The resulting `du.exe` is a small-model, real-mode 8086 executable
-(about 8 KB on disk and 15 KB of memory) that runs on any DOS from
+(about 9 KB on disk and 16 KB of memory) that runs on any DOS from
 an original PC or NEC V20 up. It is tested under DOSBox-X and on
 GR-DOS (MS-DOS 4.00's kernel), and it only ever reads the disk.
 
@@ -36,8 +36,10 @@ error.
 
 With no operand, du reports the current directory (`.`). An operand is
 a file or a directory, with or without a drive: `C:\DOS`, `A:`,
-`D:GAMES`, `..`, `README.TXT`. Wildcards are not expanded (`*` and
-`?` are a usage error), and paths use DOS 8.3 names.
+`D:GAMES`, `..`, `README.TXT`. Its last name may be a wildcard pattern
+(`*.*`, `C:\GAMES\*.EXE`, `FILE?.TXT`), which stands for every file and
+directory it matches; see [Wildcards](#wildcards). Paths use DOS 8.3
+names.
 
 ### Examples
 
@@ -65,11 +67,65 @@ a file or a directory, with or without a drive: `C:\DOS`, `A:`,
     C:\> du -b -s A:\TREE
         67566  A:\TREE
     C:\> du C:\ | SORT
+    A:\WILD> du -s *.EXE
+            2  PROG.EXE
+            1  HID.EXE
+            5  SYS.EXE
+    C:\> du -sc A:\WILD\FILE?.TXT A:\WILD\G*.*
+            1  A:\WILD\FILE1.TXT
+            3  A:\WILD\FILE2.TXT
+            1  A:\WILD\FILE.TXT
+           13  A:\WILD\GAMES
+           18  total
 
 `A:` is a 360 KB floppy (1 KiB clusters) and `D:` a hard disk with
 16 KiB clusters, holding the same files: `A:\TREE` and `D:\TREE` hold
 67,566 bytes, which take 71 KiB on the floppy and 176 KiB on the hard
 disk.
+
+### Wildcards
+
+DOS's `COMMAND.COM` does not expand `*` and `?` as a Unix shell does:
+the program gets the pattern. du expands a pattern in the **last name**
+of an operand itself, by asking DOS for the matches.
+
+- **Each match is an operand of its own.** A matched file has its line,
+  as a file operand has, with or without `-a`. A matched directory is
+  reported like a directory operand: walked, with a line for each
+  directory in it unless `-s` is given. The pattern is not applied to
+  what is inside a matched directory.
+- **The matching is DOS's**, the same as `DIR`'s on a pattern given in
+  full, not a Unix shell's. Names are matched as 8 characters and 3 of
+  extension, without regard to case:
+
+  | Pattern | Matches |
+  | --- | --- |
+  | `*.*` | every file and directory |
+  | `*.EXE` | names with the extension `EXE` |
+  | `*` or `*.` | names without an extension, and no others |
+  | `FILE?.TXT` | `FILE1.TXT` and also `FILE.TXT` (`?` matches the end of a shorter name), not `FILE10.TXT` |
+  | `G*.*` | names starting with `G`; what follows a `*` in the same part is ignored, so `*A.TXT` is `*.TXT` |
+
+- **Hidden, system and read-only** files and directories match like
+  any others. Volume labels and the `.` and `..` entries never do.
+- **Order.** Matches are reported in the order DOS finds them, which
+  is the order of the directory, not sorted.
+- **Names.** A match is shown as the operand was typed, with the
+  matched name in place of the pattern: `du c:games\*.*` prints
+  `c:games\DOOM`, and `du *.EXE` prints `SETUP.EXE`.
+- **No match** is an error: du names the pattern (`du: *.BAK: no
+  match`), goes on with the other operands, and ends with
+  ERRORLEVEL 1.
+- **Only the last name.** A wildcard in a directory name
+  (`C:\*\SAVE`, `C:\GAME?\*.*`) is a usage error, ERRORLEVEL 2, before
+  anything is read.
+- **Grand totals.** With `-c` every match counts once, like any
+  operand: `du -sc *.* GAMES *.EXE` totals the directory's contents
+  once.
+
+du reports each match as it finds it and keeps no list of them, so a
+pattern may match any number of entries; only `-c` with more than one
+operand needs memory for each (see "Limits and safety").
 
 ### Output
 
@@ -123,7 +179,8 @@ store, even over several operands or files of 4 GB.
 **Overlapping operands** are each reported in full. The grand total
 (`-c`) counts each file once: an operand that is inside another one
 (`du -c C:\ C:\DOS`), or the same as an earlier one, is left out of
-it. Operands are compared by their full path (`_fullpath`), so `C:\DOS`
+it. Each match of a wildcard operand is an operand here. Operands are
+compared by their full path (`_fullpath`), so `C:\DOS`
 and `c:\dos\..\DOS` are the same, but a drive reached through `SUBST`
 or `JOIN` is not recognised as the same directory.
 
@@ -154,8 +211,8 @@ operand inside another adds nothing, as above.
 | ERRORLEVEL | Meaning |
 | --- | --- |
 | 0 | everything was read |
-| 1 | an operand was not found, a drive was invalid or not ready, or part of a tree could not be read (the totals printed leave it out) |
-| 2 | usage error, out of memory, or a write error on standard output |
+| 1 | an operand was not found, a pattern matched nothing, a drive was invalid or not ready, or part of a tree could not be read (the totals printed leave it out) |
+| 2 | usage error (a bad option, a malformed operand, a wildcard in a directory name), out of memory, or a write error on standard output |
 
 Each problem is reported on standard error, naming the path, and du
 goes on with the rest: the other operands, and the rest of the tree. So
@@ -173,9 +230,18 @@ total of `-c` (see "What is counted").
   limit also bounds how deep du goes (at most 62 levels), so a damaged
   disk whose directories loop cannot make it run forever.
 - **The stack does not grow with the tree.** The walk is a loop over
-  static per-level records, and du uses about 620 bytes of its 2 KiB
-  stack whatever the depth, which the DOS tests measure on the deepest
-  tree du walks ([docs/STACK.md](docs/STACK.md)).
+  static per-level records, and du uses about 650 bytes of its 2 KiB
+  stack whatever the depth, wildcards included, which the DOS tests
+  measure on the deepest tree du walks ([docs/STACK.md](docs/STACK.md)).
+- **Memory.** du's memory does not grow with the tree or with the
+  number of matches of a pattern. Only the grand total of `-c` with
+  more than one operand keeps a record for each operand and each match
+  (about 40 bytes and its path), since it must know which ones
+  overlap; with a few hundred matches or more it can run out, and du
+  then stops with `out of memory` and ERRORLEVEL 2 rather than print a
+  wrong total. With a single operand nothing can overlap, so `du -sc
+  *.*` keeps no records however large the directory, and matches of
+  one pattern are never compared with each other.
 - **Critical errors.** On DOS 3.0 and later, a disk error while du
   reads (an empty floppy drive, a bad sector) does not stop at
   `Abort, Retry, Fail?`: du answers Fail, reports the path and goes on,
@@ -229,7 +295,11 @@ a byte-identical `du.exe`, which CI checks.
   labels, `.` and `..`, empty directories and roots, files over 4 GB,
   overlapping operands, grand totals when overlapping operands are
   read only in part, relative paths, every error and the message for
-  it, too-deep trees and write errors.
+  it, too-deep trees and write errors. Wildcard operands are matched
+  by the mock as DOS matches them: every kind of pattern and path,
+  matched directories walked between matches, overlapping patterns
+  under `-c`, patterns with no match, a search for matches that fails
+  part way, and matches at the path limit.
 - **Sanitizers** (`make test-sanitize`, GCC or Clang with their ASan
   and UBSan runtimes): the same host tests, built with
   `-fsanitize=address,undefined` into `build/sanitize`, so that an
@@ -255,7 +325,9 @@ a byte-identical `du.exe`, which CI checks.
   are worked out on the host from the files' lengths and each image's
   boot sector, and checked against the clusters mtools' `mdu` finds in
   each file's FAT chain. Also exit statuses and output for missing
-  paths, invalid drives and usage errors, `--help` and `--version`, the
+  paths, invalid drives and usage errors, wildcard operands (`*.*`,
+  `*`, `?`, relative and drive-relative patterns, matched directories,
+  overlapping patterns under `-c`, no match), `--help` and `--version`, the
   critical-error handler (`tests/int24.c`), du's stack high-water mark
   on the deepest tree it walks (`tests/stack.c`,
   [docs/STACK.md](docs/STACK.md)), and that the images are unchanged
@@ -264,7 +336,10 @@ a byte-identical `du.exe`, which CI checks.
   release's 1.44 MB floppy, pinned by SHA-256, booted in QEMU with the
   same kind of fixtures. A real DOS kernel decides what a directory
   search returns (DOSBox-X returns hidden files even when not asked
-  for them), `CHKDSK` cross-checks a whole drive's total, and a second
+  for them), and matches wildcard operands: that `*.*` finds hidden
+  and system entries, `*` only names without an extension and `?` the
+  end of a shorter name is checked against MS-DOS itself. `CHKDSK`
+  cross-checks a whole drive's total, and a second
   boot with an empty B: drive checks that a critical error gives
   ERRORLEVEL 1, not a prompt, and measures the stack again on a real
   kernel.
@@ -291,7 +366,8 @@ for the branch protection.
 
 - `src/main.c`: the command-line program
 - `src/options.c`, `src/options.h`: option and operand parsing
-- `src/du.c`, `src/du.h`: the walk, the totals and the report
+- `src/du.c`, `src/du.h`: the walk, wildcard operands, the totals and
+  the report
 - `src/format.c`, `src/format.h`: cluster rounding and number formats
 - `src/dosfs.c`, `src/dosfs.h`: the DOS calls, with the critical-error
   handler

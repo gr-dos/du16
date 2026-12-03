@@ -9,12 +9,13 @@ measured, and how the tests keep measuring it
 
 | | Stack used, at most | Left of 2,048 |
 | --- | --- | --- |
-| DOSBox-X 2026.01.02 | 622 bytes | 1,426 bytes |
-| GR-DOS 0.06 (MS-DOS 4.00's kernel) in QEMU 10.2 | 622 bytes | 1,426 bytes |
+| DOSBox-X 2026.01.02 | 670 bytes | 1,378 bytes |
+| GR-DOS 0.06 (MS-DOS 4.00's kernel) in QEMU 10.2 | 670 bytes | 1,378 bytes |
 
 The same on the deepest tree du walks as on a flat directory: the walk
 is a loop, and what it keeps for each level is static, so the depth of
-a tree costs no stack. The tests fail if any measured run leaves less
+a tree costs no stack. The highest run is a wildcard operand whose
+match is walked to the bottom of that tree. The tests fail if any measured run leaves less
 than 512 bytes.
 
 Built with Open Watcom 2.0 (the 2026-10-01 snapshot libc16 0.21 pins),
@@ -82,6 +83,7 @@ The runs, in `tests/run.sh` (DOSBox-X) and `tests/grdos.sh` (GR-DOS):
 | `DUSTACK +fn126 -a` | a search failing part way, there and in each directory above |
 | `DUSTACK -sc` with a nested, an invalid and a missing operand | operand errors, the grand total |
 | `DUSTACK -s B:\ C:\TREE` with B: empty (GR-DOS) | a critical error answered Fail |
+| `DUSTACK -sc` with two patterns | wildcard operands: a match walked to the bottom while the search for matches is open, the grand total |
 | `DU -a` | du itself, with its own stack, prints what `DUSTACK -a` printed |
 
 Each run's ERRORLEVEL and output are checked as well, so a run that
@@ -90,7 +92,7 @@ highest value:
 
     $ make test
     ...
-    stack high-water: 622 of 2048 bytes, 1426 free
+    stack high-water: 670 of 2048 bytes, 1378 free
 
 On GR-DOS the walk ends one level higher: MS-DOS 4.00 finds the 60th
 directory but fails the 126-character search of it, so du reports DOS's
@@ -110,7 +112,7 @@ error there instead of its own.
   watermark. Interrupts that did not happen to arrive at du's deepest
   point are not, which is why the tests demand a reserve of 512 bytes
   rather than only that the stack was not exhausted. The measured
-  margin is nearly three times that.
+  margin is more than two and a half times that.
 - A byte that du happened to overwrite with its paint value would not
   be seen. For the deepest word of the deepest frame to match in both
   bytes is not impossible, and would cost two bytes of accuracy.
@@ -120,8 +122,8 @@ error there instead of its own.
 
 ## Repeating it
 
-    make test          # DOSBox-X: steps 43 to 49 of tests/run.sh
-    make test-grdos    # GR-DOS in QEMU: steps 23 to 30 of tests/grdos.sh
+    make test          # DOSBox-X: steps 43 to 49 and 64 of tests/run.sh
+    make test-grdos    # GR-DOS in QEMU: steps 23 to 30 and 44 of tests/grdos.sh
 
 or by hand, on any DOS, with `build/dustack.exe` beside the tree to be
 measured:

@@ -8,7 +8,9 @@ Syntax
   DU [options] [drive:][path]...
 
   path         A file or directory to report; the current directory if
-               left out. Several may be given. No wildcards.
+               left out. Several may be given. The last name may have
+               the wildcards * and ?: each file and directory it
+               matches is reported.
   -a           Shows a line for each file too, not only directories.
   -s           Shows only one line, the total, for each path.
   -c           Adds a line with the grand total.
@@ -27,10 +29,15 @@ Examples
     Lists every file and directory in C:\GAMES, smallest first.
   DU -SC C:\DOS C:\UTILS
     Shows the two directories and the total of both.
+  DU -SH *.*
+    Shows the size of each file and directory in the current one.
+  DU -CH C:\GAMES\*.EXE
+    Shows each .EXE file in C:\GAMES and their total.
 
 Exit status
-  0 when everything was read; 1 if a path was not found, a drive was
-  not ready, or part of a tree could not be read; 2 for a bad option.
+  0 when everything was read; 1 if a path was not found, a wildcard
+  matched nothing, a drive was not ready, or part of a tree could not
+  be read; 2 for a bad option or a wildcard in a directory name.
 
 Notes
   A file takes whole clusters, so DU counts its length rounded up to
@@ -38,6 +45,11 @@ Notes
   floppy and 2 KB to 32 KB on a hard disk. Hidden and system files are
   counted; the space of the directories themselves is not, so the
   total for a drive is what CHKDSK calls bytes in user and hidden files.
+
+  Wildcards match as DIR's do: *.* is every name, * only names
+  without an extension, and ? one character or the end of the name.
+  Hidden and system files match too. A matched directory is shown with
+  everything in it; the wildcard is not used inside it.
 
   Each directory is shown after the directories in it. A path that
   cannot be read is reported, and DU goes on with the rest. DU only
