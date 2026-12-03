@@ -15,12 +15,15 @@
 # and the results; B: a 360 KB floppy image (1 KiB clusters); C: and D:
 # hard disk images (FAT16, 2 and 16 KiB clusters).  AUTOEXEC.BAT runs
 # the steps, then OFF.COM ends QEMU through its isa-debug-exit port.  A
-# second boot leaves B: empty, for the critical error.
+# second boot leaves B: empty, for the critical error, and has as D: the
+# deepest tree du walks, on which DUSTACK.EXE (tests/stack.c) is du
+# measuring its own stack (docs/STACK.md).
 #
 # The GR-DOS release is downloaded once into build/grdos and checked
 # against the SHA-256 below.
 #
-# Usage: tests/grdos.sh [path/to/du.exe [path/to/int24.exe]]
+# Usage: tests/grdos.sh [path/to/du.exe [path/to/int24.exe
+#                       [path/to/dustack.exe]]]
 # Environment: QEMU (default qemu-system-i386), KEEP=1 to keep the work
 #              directory.
 
@@ -34,6 +37,7 @@ GRDOS_URL=https://github.com/gr-dos/gr-dos/releases/download/v$GRDOS_VERSION/$GR
 top=$(cd "$(dirname "$0")/.." && pwd)
 exe=${1:-$top/du.exe}
 int24=${2:-$top/build/int24.exe}
+dustack=${3:-$top/build/dustack.exe}
 QEMU=${QEMU:-qemu-system-i386}
 
 for t in "$QEMU" curl mformat mcopy mattrib minfo mdu mshortname mkfs.fat; do
@@ -41,6 +45,7 @@ for t in "$QEMU" curl mformat mcopy mattrib minfo mdu mshortname mkfs.fat; do
 done
 [ -f "$exe" ] || { echo "$exe not found" >&2; exit 2; }
 [ -f "$int24" ] || { echo "$int24 not found" >&2; exit 2; }
+[ -f "$dustack" ] || { echo "$dustack not found" >&2; exit 2; }
 
 cache=$top/build/grdos
 mkdir -p "$cache"
@@ -89,6 +94,11 @@ for i in fd360 hd2k hd16k; do
     sha256sum $i.img > $i.sha
 done
 
+mkhdd hdchain.img 65 4
+begin hdchain.img D
+fill_chain
+sha256sum hdchain.img > hdchain.sha
+
 # crlf < text > text with DOS line ends
 crlf() { sed 's/$/\r/'; }
 
@@ -103,6 +113,7 @@ boot() {
     printf '\260\000\346\364\315\040' > off.com
     mcopy -o -i "$1" "$exe" ::DU.EXE
     mcopy -o -i "$1" "$int24" ::INT24.EXE
+    mcopy -o -i "$1" "$dustack" ::DUSTACK.EXE
     mcopy -o -i "$1" rc.bat steps.bat autoexec.bat off.com ::
 }
 
@@ -189,6 +200,24 @@ du B:\ >o21.txt
 call rc 21
 du -s B:\TREE C:\TREE >o22.txt
 call rc 22
+rem --- stack use on the deepest tree: every line, errors at the bottom
+dustack -a D:\ >o23.txt
+call rc 23
+dustack -abc D:\ >o24.txt
+call rc 24
+dustack -ah D:\ >o25.txt
+call rc 25
+dustack +ff126 -a D:\ >o26.txt
+call rc 26
+dustack +fn126 -a D:\ >o27.txt
+call rc 27
+dustack -sc D:\ D:\A Q:\ D:\NOSUCH >o28.txt
+call rc 28
+du -a D:\ >o29.txt
+call rc 29
+rem --- and with the critical error
+dustack -s B:\ C:\TREE >o30.txt
+call rc 30
 EOS
 
 boot boot1.img steps1.txt
@@ -199,7 +228,7 @@ run boot1.img \
 boot boot2.img steps2.txt
 run boot2.img \
     -drive "if=floppy,index=1" \
-    $(disk hd2k.img 0)
+    $(disk hd2k.img 0) $(disk hdchain.img 1)
 
 # ------------------------------------------------------------------
 # checks
@@ -297,7 +326,42 @@ expect 22 <<EOF
 $(printf '%9s  C:\\TREE' "$(value hd2k.img dirs 'C:\TREE')")
 EOF
 
-for i in fd360 hd2k hd16k; do
+# stack use (tests/stack.c) on the deepest tree.  MS-DOS 4.00 finds the
+# 60th directory but fails the search of it, whose path with "\*.*" is
+# 126 characters, so here the walk ends with DOS's error rather than
+# du's "path too long", and F is not counted
+for n in 23 24 25 26 27 28 30; do
+    rc $n 1
+    stack $n
+done
+stack 23
+check "step 23: 60 directories down" \
+    [ "$(head -n 1 got.txt | sed 's/^ *[0-9]*  //')" = "$CHAIN" ]
+check "step 23: the root's total" [ "$(tail -n 1 got.txt)" = '        2  D:\' ]
+# du itself, with its own stack, prints the same
+rc 29 1
+out 29 > want.txt
+compare 29 "du and DUSTACK differ"
+stack 24
+check "step 24: total in bytes" [ "$(tail -n 1 got.txt)" = '        1  total' ]
+stack 27
+check "step 27: nothing is counted" [ "$(tail -n 1 got.txt)" = '        0  D:\' ]
+stack 28
+cat > want.txt <<'EOF'
+        2  D:\
+        0  D:\A
+        2  total
+EOF
+compare 28 "output differs"
+# with a critical error answered on the way
+stack 30
+cat > want.txt <<EOF
+$(printf '%9s  C:\\TREE' "$(value hd2k.img dirs 'C:\TREE')")
+EOF
+compare 30 "output differs"
+stack_report
+
+for i in fd360 hd2k hd16k hdchain; do
     check "$i.img unchanged" sha256sum -c --quiet $i.sha
 done
 
