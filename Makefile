@@ -86,14 +86,32 @@ build/dos/int24.obj: tests/int24.c $(HDRS) $(LIBC16) $(TOOLS_ENV)
 	@mkdir -p build/dos
 	$(WATCOM_ENV) && $(CC) $(CFLAGS) -Isrc -fo=$@ tests/int24.c
 
-dostest: du.exe build/int24.exe
-	sh tests/run.sh $(CURDIR)/du.exe $(CURDIR)/build/int24.exe
+# DOS measurement of du's stack use (docs/STACK.md): du's objects with
+# the main of tests/stack.c and a stack big enough to measure a run
+# that would overflow du's.
+STACK_BYTES = 8192
+
+build/dustack.exe: build/dos/stack.obj $(filter-out build/dos/main.obj,$(OBJS)) \
+		$(LIBC16) $(TOOLS_ENV)
+	$(WATCOM_ENV) && wlink option quiet, nodefaultlibs, stack=$(STACK_BYTES) \
+	  format dos name $@ \
+	  $(foreach o,$(filter %.obj,$^),file $(o)) library $(LIBC16)
+
+build/dos/stack.obj: tests/stack.c $(HDRS) $(LIBC16) $(TOOLS_ENV)
+	@mkdir -p build/dos
+	$(WATCOM_ENV) && $(CC) $(CFLAGS) -Isrc -DSTACK_BYTES=$(STACK_BYTES) \
+	  -fo=$@ tests/stack.c
+
+DOSEXES = du.exe build/int24.exe build/dustack.exe
+
+dostest: $(DOSEXES)
+	sh tests/run.sh $(addprefix $(CURDIR)/,$(DOSEXES))
 
 test: unit dostest
 
 # Not part of make test: it downloads a GR-DOS release and needs QEMU.
-test-grdos: du.exe build/int24.exe
-	sh tests/grdos.sh $(CURDIR)/du.exe $(CURDIR)/build/int24.exe
+test-grdos: $(DOSEXES)
+	sh tests/grdos.sh $(addprefix $(CURDIR)/,$(DOSEXES))
 
 # Keeps the fetched libc16, Open Watcom and GR-DOS (build/libc16,
 # build/tools, build/grdos).
