@@ -41,6 +41,7 @@ SANITIZE  = -fsanitize=address,undefined
 SANFLAGS ?= -std=c99 -pedantic -Wall -Wextra -Werror -O1 -g \
             -fno-omit-frame-pointer $(SANITIZE) -fno-sanitize-recover=all
 SANDIR    = build/sanitize
+SANCONFIG = $(SANDIR)/config
 SANENV    = ASAN_OPTIONS=detect_leaks=0:abort_on_error=0 \
             UBSAN_OPTIONS=print_stacktrace=1
 
@@ -84,7 +85,7 @@ build/$(1): $$($(1)_SRCS) tests/unit.h $$(HDRS)
 	@mkdir -p build
 	$$(HOSTCC) $$(HOSTCFLAGS) -Isrc -o $$@ $$($(1)_SRCS)
 
-$$(SANDIR)/$(1): $$($(1)_SRCS) tests/unit.h $$(HDRS)
+$$(SANDIR)/$(1): $$($(1)_SRCS) tests/unit.h $$(HDRS) $$(SANCONFIG)
 	@mkdir -p $$(SANDIR)
 	$$(SANCC) $$(SANFLAGS) -Isrc -o $$@ $$($(1)_SRCS)
 endef
@@ -93,10 +94,22 @@ $(foreach t,$(UNITS),$(eval $(call unit_rules,$(t))))
 unit: $(UNIT)
 	@for t in $(UNIT); do echo "$$t"; ./$$t || exit 1; done
 
+# The compiler and flags the sanitized programs are built with.  This
+# rule always runs, and writes the file only when they have changed, so
+# that make test-sanitize SANCC=clang after a build with GCC builds
+# everything in $(SANDIR) again, and nothing else.
+$(SANCONFIG): export SANCONFIG_NOW := $(SANCC) $(SANFLAGS)
+$(SANCONFIG): FORCE
+	@mkdir -p $(SANDIR)
+	@printf '%s\n' "$$SANCONFIG_NOW" | cmp -s - $@ \
+	  || printf '%s\n' "$$SANCONFIG_NOW" > $@
+
+FORCE:
+
 # tests/sanprobe.c says whether the sanitizers work here: built like
 # the tests, it must run, and must be stopped at an overflow of each
 # kind.  Without that, passing tests would say nothing.
-$(SANDIR)/sanprobe: tests/sanprobe.c
+$(SANDIR)/sanprobe: tests/sanprobe.c $(SANCONFIG)
 	@mkdir -p $(SANDIR)
 	@$(SANCC) $(SANFLAGS) -o $@ tests/sanprobe.c 2>$(SANDIR)/sanprobe.log || { \
 	  echo "test-sanitize: $(SANCC) cannot build with $(SANITIZE):" >&2; \
